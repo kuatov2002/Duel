@@ -8,6 +8,8 @@
 #include "Components/StaticMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "EngineUtils.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -27,17 +29,19 @@ AGreyboxBoss::AGreyboxBoss()
 	TiltPivot->SetupAttachment(RootComponent);
 
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 	Mesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Mesh"));
 	Mesh->SetupAttachment(TiltPivot);
 	Mesh->SetStaticMesh(Cube.Object);
-	Mesh->SetRelativeLocation(FVector(0.f, 0.f, 110.f));
-	Mesh->SetRelativeScale3D(FVector(1.2f, 1.2f, 2.2f));
+	Mesh->SetMaterial(0, ShapeMaterial.Object);
+	Mesh->SetRelativeLocation(FVector(0.f, 0.f, 130.f));
+	Mesh->SetRelativeScale3D(FVector(1.2f, 1.2f, 2.6f));
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	Body = CreateDefaultSubobject<UBoxComponent>(TEXT("Body"));
 	Body->SetupAttachment(RootComponent);
-	Body->SetRelativeLocation(FVector(0.f, 0.f, 110.f));
-	Body->SetBoxExtent(FVector(60.f, 60.f, 110.f));
+	Body->SetRelativeLocation(FVector(0.f, 0.f, 130.f));
+	Body->SetBoxExtent(FVector(60.f, 60.f, 130.f));
 	Body->SetCollisionProfileName(TEXT("Pawn"));
 	Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
 
@@ -54,6 +58,8 @@ void AGreyboxBoss::BeginPlay()
 		Combat->Data = UDuelSettings::Get().BossData.LoadSynchronous();
 	}
 	Super::BeginPlay();
+
+	Mesh->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.75f, 0.2f, 0.15f));
 
 	SpawnTransform = GetActorTransform();
 	Attack.Instigator = this;

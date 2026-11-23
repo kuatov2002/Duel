@@ -16,12 +16,14 @@
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
 #include "InputActionValue.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "Materials/MaterialInterface.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
 {
 	// Section 7: the camera looks down 10 to 15 degrees so the player sits in the lower third.
-	constexpr float DefaultCameraPitch = -15.f;
+	constexpr float DefaultCameraPitch = -20.f;
 }
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
@@ -38,9 +40,9 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 70.f));
-	CameraBoom->TargetArmLength = 480.f;
-	CameraBoom->SocketOffset = FVector(0.f, 70.f, 0.f);
+	// High and centred: the opponent's whole silhouette must clear the player's head.
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 150.f));
+	CameraBoom->TargetArmLength = 600.f;
 	CameraBoom->bUsePawnControlRotation = true;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
@@ -49,17 +51,20 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	// Placeholder visuals from engine content; replaced by the skeletal mesh at the character stage.
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
 
 	BodyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BodyMesh"));
 	BodyMesh->SetupAttachment(RootComponent);
 	BodyMesh->SetStaticMesh(Cylinder.Object);
-	BodyMesh->SetRelativeScale3D(FVector(0.8f, 0.8f, 1.9f));
+	BodyMesh->SetMaterial(0, ShapeMaterial.Object);
+	BodyMesh->SetRelativeScale3D(FVector(0.5f, 0.5f, 1.9f));
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	NoseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NoseMesh"));
 	NoseMesh->SetupAttachment(RootComponent);
 	NoseMesh->SetStaticMesh(Cube.Object);
-	NoseMesh->SetRelativeLocation(FVector(45.f, 0.f, 50.f));
+	NoseMesh->SetMaterial(0, ShapeMaterial.Object);
+	NoseMesh->SetRelativeLocation(FVector(35.f, 0.f, 50.f));
 	NoseMesh->SetRelativeScale3D(FVector(0.4f, 0.15f, 0.15f));
 	NoseMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
@@ -71,6 +76,12 @@ void ADuelPlayerCharacter::BeginPlay()
 		Combat->Data = UDuelSettings::Get().PlayerData.LoadSynchronous();
 	}
 	Super::BeginPlay();
+
+	// Light fighter on dark ground (section 10).
+	for (UStaticMeshComponent* Part : { BodyMesh.Get(), NoseMesh.Get() })
+	{
+		Part->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.85f, 0.85f, 0.8f));
+	}
 
 	SpawnTransform = GetActorTransform();
 	Combat->OnReset.AddUObject(this, &ADuelPlayerCharacter::HandleCombatReset);

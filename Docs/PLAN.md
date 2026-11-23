@@ -3,20 +3,20 @@
 Источник истины: `Docs/CombatDesign.md`. Этапы идут по разделу 15. Переход к следующему этапу только после зелёных проверок текущего (автотесты, бот, визуальная проверка, чистый лог).
 
 ## Этап 0. Каркас
-- [ ] Удалить шаблонные варианты (Variant_*), оставить манекен и прототипные меши как плейсхолдеры
-- [ ] Структура: `Source/Duel/{Combat,Game,Greybox,Bot,Tests}`, `Content/Duel/{Data,Input,Maps,Audio}`
-- [ ] Git LFS для `*.uasset`, `*.umap`, `*.wav`
-- [ ] Сборка из командной строки: `Scripts/Build.ps1`, тесты: `Scripts/Test.ps1`
-- [ ] CVars 13.7: `combat.ShowHitboxes`, `combat.ShowWindows`, `combat.GodMode`, `combat.BossAttackForce`
-- [ ] Автотесты запускаются (`Automation RunTests Duel`)
+- [x] Удалить шаблонные варианты (Variant_*), оставить манекен и прототипные меши как плейсхолдеры
+- [x] Структура: `Source/Duel/{Combat,Game,Greybox,Bot,Tests}`, `Content/Duel/{Data,Input,Maps,Audio}`
+- [x] Git LFS для `*.uasset`, `*.umap`, `*.wav`
+- [x] Сборка из командной строки: `Scripts/Build.ps1`, тесты: `Scripts/Test.ps1`
+- [x] CVars 13.7: `combat.ShowHitboxes`, `combat.ShowWindows`, `combat.GodMode`, `combat.BossAttackForce`
+- [x] Автотесты запускаются (`Automation RunTests Duel`)
 
 ## Этап 1. Грейбокс отражения
-- [ ] `UCombatComponent`: HP, стойка, `ResolveIncomingHit`, метка нажатия, Perfect/Late/Guard, штраф спама, сектор 140°
-- [ ] Куб-противник: телеграф (наклон), активное окно, восстановление
-- [ ] Hitstop через `CustomTimeDilation`, тряска, 3 звука исхода
-- [ ] Отладочный текст HP/стойки, виджет «±мс», параметры меняются в рантайме (`combat.Set`)
-- [ ] Автотесты: границы окон, штраф и сброс, сектор, hitstop не трогает глобальное время, одинаковые исходы на 30/60/144
-- [ ] Бот (минимальный): идеальный, спамер, черепаха против куба
+- [x] `UCombatComponent`: HP, стойка, `ResolveIncomingHit`, метка нажатия, Perfect/Late/Guard, штраф спама, сектор 140°
+- [x] Куб-противник: телеграф (наклон), активное окно, восстановление
+- [x] Hitstop через `CustomTimeDilation`, тряска, 3 звука исхода
+- [x] Отладочный текст HP/стойки, виджет «±мс», параметры меняются в рантайме (`combat.Set`)
+- [x] Автотесты: границы окон, штраф и сброс, сектор, hitstop не трогает глобальное время, одинаковые исходы на 30/60/144
+- [x] Бот: Perfect, Good, Spammer, Turtle против куба (проигрыш спамера и черепахи проверяется на этапе 5, см. `PLAYTEST_REPORT.md`)
 
 ## Этап 2. Архитектура действий
 - [ ] `UActionData`, монтажи, все ANS (HitWindow, DeflectWindow, IFrames, BufferOpen, ComboWindow, CancelWindow, Tracking, SuperArmor)

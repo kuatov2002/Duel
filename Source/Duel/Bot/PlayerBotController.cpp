@@ -123,7 +123,7 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		const FVector ToBoss = Boss->GetActorLocation() - BotPawn->GetActorLocation();
 
 		// Stands in for lock-on until the camera stage: look at the boss, close the distance.
-		SetControlRotation(FRotator(-15.f, ToBoss.Rotation().Yaw, 0.f));
+		SetControlRotation(FRotator(GetControlRotation().Pitch, ToBoss.Rotation().Yaw, 0.f));
 		if (ToBoss.Size2D() > EngageDistance)
 		{
 			Inject(Input->MoveAction, FVector2D(0.f, 1.f));
