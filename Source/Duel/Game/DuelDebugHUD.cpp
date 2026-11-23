@@ -57,7 +57,7 @@ void ADuelDebugHUD::DrawHUD()
 	};
 
 	const UCombatantData& D = Player->GetData();
-	Line(FString::Printf(TEXT("Player  HP %3.0f  Posture %3.0f%s%s"), Player->GetHealth(), Player->GetPosture(),
+	Line(FString::Printf(TEXT("Player  HP %3.0f  Posture %3.0f  Heals %d%s%s"), Player->GetHealth(), Player->GetPosture(), Player->GetHealChargesLeft(),
 		Player->IsGuardHeld() ? TEXT("  [guard]") : TEXT(""), Player->IsPostureBroken() ? TEXT("  [broken]") : TEXT("")));
 
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)

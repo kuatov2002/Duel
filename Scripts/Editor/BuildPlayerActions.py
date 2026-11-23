@@ -342,7 +342,17 @@ deathblow_strike = measure_strike(deathblow_sequence, 0.25, 0.60)
 deathblow_timing = Timing(1.0, 0.0, deathblow_strike + 0.45, deathblow_strike, 0.5)
 deathblow = make_action('Deathblow', plain_montage('Deathblow', 'Attack_PrimaryB'), deathblow_timing, 'State.Invulnerable')
 
-for action in flinches + [knockdown, deathblow]:
+# ----- Heal, section 2.9: 0.9 s with no cancel windows, 40% of health when it ends.
+# No drinking clip in the pack: his spell cast stands in. The buffer opens for the last quarter
+# second so a press made just before the end is not lost.
+HEAL_SECONDS = 0.9
+heal_sequence = eal.load_asset(ANIMS + 'Cast')
+heal_timing = Timing(HEAL_SECONDS, 0.0, min(1.2, heal_sequence.get_play_length() * HEAL_SECONDS / (HEAL_SECONDS + TAIL)))
+heal_montage = make_montage('Heal', heal_sequence, heal_timing, [(unreal.ANS_BufferOpen, 0.65, END, None)])
+heal = make_action('Heal', heal_montage, heal_timing, 'State.Healing')
+heal.set_editor_property('heal_fraction', 0.4)
+
+for action in flinches + [knockdown, deathblow, heal]:
     eal.save_asset(action.get_path_name())
 
 # ----- Boss posture regeneration by health, section 3: 1.0 above 75%, 0.6 down to 50%, 0.3 below.
@@ -366,7 +376,7 @@ player.set_editor_property('jump_land_montage', plain_montage('JumpLand', 'Jump_
 player.set_editor_property('weapon_base_socket', 'WeaponBase')
 player.set_editor_property('weapon_mid_socket', 'WeaponMid')
 player.set_editor_property('weapon_tip_socket', 'WeaponTip')
-player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], unreal.ActionInput.DODGE: steps[0]})
+player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], unreal.ActionInput.DODGE: steps[0], unreal.ActionInput.HEAL: heal})
 # No guard stance in the pack: his one-frame targeting pose is held instead.
 player.set_editor_property('guard_montage', plain_montage('GuardPose', 'RMB_Targeting'))
 player.set_editor_property('deflect_montage', plain_montage('DeflectReact', 'Deflect_InPlace'))

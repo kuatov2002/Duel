@@ -100,6 +100,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 1))
 	int32 Lives = 1;
 
+	/** Uses of the heal action per fight (section 2.9). */
+	UPROPERTY(EditAnywhere, Category = "Health", meta = (ClampMin = 0))
+	int32 HealCharges = 3;
+
 	/**
 	 * True: this fighter cannot be killed by damage. A broken posture or an empty health bar
 	 * leaves it open for PostureBreakDuration, and only a deathblow in that time takes a life.

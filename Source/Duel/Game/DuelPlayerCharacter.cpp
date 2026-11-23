@@ -6,6 +6,7 @@
 #include "Game/DuelGameMode.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
+#include "Game/LockOnComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
@@ -22,6 +23,7 @@
 #include "InputActionValue.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "Materials/MaterialInterface.h"
+#include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -33,6 +35,23 @@ namespace
 	// feet do not slide under a planted pose.
 	constexpr float LandingSpeedKept = 0.25f;
 	constexpr float LandingLockSeconds = 0.2f;
+
+	// Section 2.1: run, and strafe while locked on; turn rates out of and in lock-on.
+	constexpr float RunSpeed = 450.f;
+	constexpr float StrafeSpeed = 300.f;
+	constexpr float FreeTurnRate = 720.f;
+	constexpr float LockedTurnRate = 540.f;
+
+	// Section 7, camera. Below SqueezedArm the camera is being pushed in by a wall: it climbs,
+	// and once it is nearly inside the body the body stops being drawn.
+	constexpr float SqueezedArm = 120.f;
+	constexpr float HideBodyArm = 60.f;
+	constexpr float SqueezePitch = 20.f;
+	// A big enemy closer than this fills the frame: look further down and widen the view.
+	constexpr float CloseEnemyDistance = 300.f;
+	constexpr float CloseEnemyPitch = 8.f;
+	constexpr float CloseEnemyFieldOfView = 5.f;
+	constexpr float FieldOfViewInterpSpeed = 6.f;
 }
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
@@ -41,10 +60,11 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	// The capsule is the player's hurtbox (section 5).
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 
-	// No lock-on yet: the body follows the camera so the guard arc points where the player looks.
-	bUseControllerRotationYaw = true;
-	GetCharacterMovement()->bOrientRotationToMovement = false;
-	GetCharacterMovement()->MaxWalkSpeed = 450.f;
+	// Free: the body turns to where it walks. Locked on: it turns to the target (see Tick).
+	bUseControllerRotationYaw = false;
+	GetCharacterMovement()->bOrientRotationToMovement = true;
+	GetCharacterMovement()->RotationRate = FRotator(0.f, FreeTurnRate, 0.f);
+	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
 	// Braking has its own friction so stops can be tuned without touching how turns grip.
 	GetCharacterMovement()->bUseSeparateBrakingFriction = true;
@@ -58,6 +78,7 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 
 	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
 	WeaponTrace = CreateDefaultSubobject<UWeaponTraceComponent>(TEXT("WeaponTrace"));
+	LockOn = CreateDefaultSubobject<ULockOnComponent>(TEXT("LockOn"));
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
@@ -65,6 +86,10 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 150.f));
 	CameraBoom->TargetArmLength = 600.f;
 	CameraBoom->bUsePawnControlRotation = true;
+	// Section 7: a probe of 12 to 20 cm keeps the camera out of walls, lag takes the jitter out.
+	CameraBoom->ProbeSize = 16.f;
+	CameraBoom->bEnableCameraLag = true;
+	CameraBoom->CameraLagSpeed = 12.f;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
@@ -96,6 +121,7 @@ void ADuelPlayerCharacter::BeginPlay()
 	Super::BeginPlay();
 
 	SpawnTransform = GetActorTransform();
+	BaseFieldOfView = Camera->FieldOfView;
 	Combat->OnReset.AddUObject(this, &ADuelPlayerCharacter::HandleCombatReset);
 	if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
 	{
@@ -117,8 +143,35 @@ void ADuelPlayerCharacter::Landed(const FHitResult& Hit)
 	LandingLockUntil = GetWorld()->GetTimeSeconds() + LandingLockSeconds;
 }
 
+void ADuelPlayerCharacter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	const AActor* Target = LockOn->GetTarget();
+	UCharacterMovementComponent* Movement = GetCharacterMovement();
+	Movement->bOrientRotationToMovement = !Target;
+	Movement->bUseControllerDesiredRotation = Target != nullptr;
+	Movement->RotationRate.Yaw = Target ? LockedTurnRate : FreeTurnRate;
+	Movement->MaxWalkSpeed = Target ? StrafeSpeed : RunSpeed;
+
+	const float Arm = FVector::Dist(Camera->GetComponentLocation(), CameraBoom->GetComponentLocation());
+	const float Squeeze = 1.f - FMath::Clamp(Arm / SqueezedArm, 0.f, 1.f);
+	const float Close = Target ? 1.f - FMath::Clamp(FVector::Dist2D(Target->GetActorLocation(), GetActorLocation()) / CloseEnemyDistance, 0.f, 1.f) : 0.f;
+	LockOn->PitchOffset = -(Squeeze * SqueezePitch + Close * CloseEnemyPitch);
+	Camera->SetFieldOfView(FMath::FInterpTo(Camera->FieldOfView, BaseFieldOfView + Close * CloseEnemyFieldOfView, DeltaTime, FieldOfViewInterpSpeed));
+	// shortcut: the pack's materials have no fade parameter, so the body is switched off instead
+	// of dimmed; upgrade with the final character's materials.
+	GetMesh()->SetRenderInMainPass(Arm > HideBodyArm);
+}
+
+void ADuelPlayerCharacter::ToggleLockOn()
+{
+	LockOn->Toggle();
+}
+
 void ADuelPlayerCharacter::HandleCombatReset()
 {
+	LockOn->Release();
 	TeleportTo(SpawnTransform.GetLocation(), SpawnTransform.Rotator());
 	if (AController* OwningController = GetController())
 	{
@@ -133,7 +186,15 @@ void ADuelPlayerCharacter::PawnClientRestart()
 	APlayerController* PlayerController = Cast<APlayerController>(GetController());
 	if (PlayerController)
 	{
-		PlayerController->SetControlRotation(FRotator(DefaultCameraPitch, GetActorRotation().Yaw, 0.f));
+		// On the next tick: the game mode sets the control rotation to the player start's once
+		// more after this call, which left the camera level instead of looking down.
+		GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			if (AController* OwningController = GetController())
+			{
+				OwningController->SetControlRotation(FRotator(DefaultCameraPitch, GetActorRotation().Yaw, 0.f));
+			}
+		}));
 	}
 	const UDuelInputConfig* Config = UDuelSettings::Get().InputConfig.LoadSynchronous();
 	if (PlayerController && Config)
@@ -168,6 +229,13 @@ void ADuelPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 	Input->BindAction(Config->AttackAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Attack);
 	Input->BindAction(Config->DodgeAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Dodge);
 	Input->BindAction(Config->JumpAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Jump);
+	if (!Config->HealAction || !Config->LockOnAction)
+	{
+		UE_LOG(LogDuel, Error, TEXT("Heal or lock-on has no input action: run Scripts/Editor/BuildInput.py."));
+		return;
+	}
+	Input->BindAction(Config->HealAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Heal);
+	Input->BindAction(Config->LockOnAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::ToggleLockOn);
 
 	for (const ETriggerEvent Released : { ETriggerEvent::Completed, ETriggerEvent::Canceled })
 	{
@@ -186,7 +254,11 @@ void ADuelPlayerCharacter::Request(EActionInput Input)
 void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
-	Combat->SetMoveIntent(Axis);
+	// The stick is read against the camera; combat wants it against the body.
+	const FRotationMatrix CameraYaw(FRotator(0.f, GetControlRotation().Yaw, 0.f));
+	const FVector World = CameraYaw.GetUnitAxis(EAxis::X) * Axis.Y + CameraYaw.GetUnitAxis(EAxis::Y) * Axis.X;
+	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(World);
+	Combat->SetMoveIntent(FVector2D(Local.Y, Local.X));
 	if (Combat->IsActionActive())
 	{
 		// Attacks and steps move by root motion only: exact distance, predictable spacing.
@@ -202,9 +274,7 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 		// would slide. Does nothing when the clip is not playing.
 		Anim->Montage_Stop(0.2f, Combat->GetData().JumpLandMontage);
 	}
-	const FRotator YawRotation(0.f, GetControlRotation().Yaw, 0.f);
-	AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X), Axis.Y);
-	AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y), Axis.X);
+	AddMovementInput(World);
 }
 
 void ADuelPlayerCharacter::StopMoving(const FInputActionValue& Value)
@@ -214,6 +284,11 @@ void ADuelPlayerCharacter::StopMoving(const FInputActionValue& Value)
 
 void ADuelPlayerCharacter::Look(const FInputActionValue& Value)
 {
+	if (LockOn->IsLocked())
+	{
+		// The camera belongs to the lock while it holds.
+		return;
+	}
 	const FVector2D Axis = Value.Get<FVector2D>();
 	AddControllerYawInput(Axis.X);
 	AddControllerPitchInput(Axis.Y);

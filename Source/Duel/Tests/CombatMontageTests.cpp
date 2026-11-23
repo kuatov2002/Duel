@@ -9,7 +9,10 @@
 #include "Combat/OutcomeFlash.h"
 #include "EngineUtils.h"
 #include "Components/BoxComponent.h"
+#include "Camera/CameraComponent.h"
 #include "Game/DuelPlayerCharacter.h"
+#include "Game/LockOnComponent.h"
+#include "GameFramework/SpringArmComponent.h"
 #include "Greybox/GreyboxBoss.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
@@ -353,6 +356,139 @@ bool FLandingStopsSlideTest::RunTest(const FString& Parameters)
 	const float Slide = Player->GetActorLocation().X - LandedX;
 	TestTrue(FString::Printf(TEXT("the slide after touchdown is short (%.0f cm)"), Slide), Slide < 15.f);
 	TestTrue(TEXT("and it ends"), Movement->Velocity.IsNearlyZero(1.f));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FHealTest, "Duel.Combat.HealRestoresAtTheEnd", MontageTestFlags)
+bool FHealTest::RunTest(const FString& Parameters)
+{
+	// Section 2.9: 3 charges, 0.9 s with no way out, 40% of health at the end.
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = SpawnPlayer(World);
+	UCombatComponent* Combat = Player->GetCombat();
+	FAttackData Blow;
+	Blow.Damage = 70.f;
+	Combat->ResolveIncomingHit(Blow);
+	World.Advance(1.5f);
+	TestEqual(TEXT("hurt"), Combat->GetHealth(), 30.f);
+	TestEqual(TEXT("three charges"), Combat->GetHealChargesLeft(), 3);
+
+	if (!TestTrue(TEXT("the heal starts"), Combat->TryActivateOrBuffer(EActionInput::Heal)))
+	{
+		return false;
+	}
+	World.Advance(0.5f, 120.f);
+	TestEqual(TEXT("nothing restored halfway"), Combat->GetHealth(), 30.f);
+	TestFalse(TEXT("no cancel into an attack"), Combat->TryActivateOrBuffer(EActionInput::Attack));
+	TestFalse(TEXT("no cancel into a step"), Combat->TryActivateOrBuffer(EActionInput::Dodge));
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	TestFalse(TEXT("no cancel into guard"), Combat->IsGuardHeld());
+	Combat->ReleaseInput(EActionInput::Guard);
+	float Elapsed = 0.5f;
+	for (; Elapsed < 1.5f && Combat->GetHealth() < 31.f; Elapsed += 1.f / 120.f)
+	{
+		World.Tick(1.f / 120.f);
+	}
+	TestEqual(TEXT("40% restored"), Combat->GetHealth(), 70.f);
+	TestEqual(TEXT("at 0.9 s"), Elapsed, 0.9f, 0.03f);
+	TestEqual(TEXT("one charge spent"), Combat->GetHealChargesLeft(), 2);
+	World.Advance(0.5f);
+
+	// Knocked out of it: nothing restored, the charge is kept.
+	Combat->TryActivateOrBuffer(EActionInput::Heal);
+	World.Advance(0.3f, 120.f);
+	Blow.Damage = 10.f;
+	Combat->ResolveIncomingHit(Blow);
+	World.Advance(1.5f);
+	TestEqual(TEXT("an interrupted heal restores nothing"), Combat->GetHealth(), 60.f);
+	TestEqual(TEXT("and keeps its charge"), Combat->GetHealChargesLeft(), 2);
+
+	for (int32 Use = 0; Use < 2; ++Use)
+	{
+		Combat->TryActivateOrBuffer(EActionInput::Heal);
+		World.Advance(1.2f);
+	}
+	TestEqual(TEXT("health is capped at the maximum"), Combat->GetHealth(), 100.f);
+	TestEqual(TEXT("no charges left"), Combat->GetHealChargesLeft(), 0);
+	TestFalse(TEXT("the fourth heal does not start"), Combat->TryActivateOrBuffer(EActionInput::Heal));
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLockOnTest, "Duel.LockOn.PicksKeepsAndDrops", MontageTestFlags)
+bool FLockOnTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = SpawnPlayer(World);
+	ULockOnComponent* LockOn = Player->GetLockOn();
+
+	// Straight ahead but further beats closer but far off to the side.
+	UCombatComponent* Ahead = World.SpawnFighter(FVector(500.f, 0.f, 0.f), 180.f);
+	UCombatComponent* Aside = World.SpawnFighter(FVector(50.f, 300.f, 0.f), 180.f);
+	TestTrue(TEXT("a target is found"), LockOn->TryLock());
+	TestTrue(TEXT("the one in the middle of the view is picked"), LockOn->GetTarget() == Ahead->GetOwner());
+	World.Advance(0.5f);
+	TestTrue(TEXT("the lock holds"), LockOn->IsLocked());
+
+	// A wall between them: the lock survives a moment behind cover, not longer (section 7: 1 s).
+	AActor* Wall = World.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Box->SetBoxExtent(FVector(2.f, 300.f, 300.f));
+	Box->SetCollisionProfileName(TEXT("BlockAll"));
+	Wall->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Wall->SetActorLocation(FVector(250.f, 0.f, 0.f));
+	World.Advance(0.6f);
+	TestTrue(TEXT("still locked after 0.6 s out of sight"), LockOn->IsLocked());
+	World.Advance(0.6f);
+	TestFalse(TEXT("dropped after more than a second out of sight"), LockOn->IsLocked());
+	TestTrue(TEXT("a target behind a wall is not picked: the visible one is"), LockOn->TryLock() && LockOn->GetTarget() == Aside->GetOwner());
+	Wall->Destroy();
+
+	// Too far (section 7: 25 m).
+	LockOn->Release();
+	Aside->GetOwner()->SetActorLocation(FVector(0.f, 5000.f, 0.f));
+	TestTrue(TEXT("locks the one ahead again"), LockOn->TryLock() && LockOn->GetTarget() == Ahead->GetOwner());
+	Ahead->GetOwner()->SetActorLocation(FVector(2600.f, 0.f, 0.f));
+	World.Advance(0.1f);
+	TestFalse(TEXT("dropped beyond 25 m"), LockOn->IsLocked());
+
+	// Dead.
+	Ahead->GetOwner()->SetActorLocation(FVector(500.f, 0.f, 0.f));
+	LockOn->TryLock();
+	FAttackData Fatal;
+	Fatal.Damage = 1000.f;
+	Ahead->ResolveIncomingHit(Fatal);
+	World.Advance(0.1f);
+	TestFalse(TEXT("dropped when the target dies"), LockOn->IsLocked());
+	TestFalse(TEXT("a dead fighter is not a target"), LockOn->TryLock());
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FCameraWallTest, "Duel.Camera.WallBehindThePlayer", MontageTestFlags)
+bool FCameraWallTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = SpawnPlayer(World);
+	const auto Arm = [Player]() { return FVector::Dist(Player->GetCamera()->GetComponentLocation(), Player->GetCameraBoom()->GetComponentLocation()); };
+	World.Advance(1.f);
+	TestTrue(FString::Printf(TEXT("in the open the camera hangs back (%.0f cm)"), Arm()), Arm() > 400.f);
+	TestTrue(TEXT("and the body is drawn"), Player->GetMesh()->bRenderInMainPass);
+
+	// A wall right behind the player's back.
+	AActor* Wall = World.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Wall);
+	Box->SetBoxExtent(FVector(2.f, 1000.f, 1000.f));
+	Box->SetCollisionProfileName(TEXT("BlockAll"));
+	Wall->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Wall->SetActorLocation(FVector(-50.f, 0.f, 0.f));
+	World.Advance(1.f);
+	TestTrue(FString::Printf(TEXT("the camera stays on this side of the wall (x %.0f)"), Player->GetCamera()->GetComponentLocation().X), Player->GetCamera()->GetComponentLocation().X > -50.f);
+	TestFalse(TEXT("a camera this close stops drawing the body"), Player->GetMesh()->bRenderInMainPass);
+
+	Wall->Destroy();
+	World.Advance(1.f);
+	TestTrue(TEXT("with the wall gone the body is drawn again"), Player->GetMesh()->bRenderInMainPass);
 	return true;
 }
 

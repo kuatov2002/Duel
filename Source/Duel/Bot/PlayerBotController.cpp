@@ -1,4 +1,5 @@
 #include "Bot/PlayerBotController.h"
+#include "Game/LockOnComponent.h"
 #include "Combat/CombatComponent.h"
 #include "Duel.h"
 #include "Game/DuelInputConfig.h"
@@ -148,8 +149,14 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		const double Now = GetWorld()->GetTimeSeconds();
 		const FVector ToBoss = Boss->GetActorLocation() - BotPawn->GetActorLocation();
 
-		// Stands in for lock-on until the camera stage: look at the boss, close the distance.
-		SetControlRotation(FRotator(GetControlRotation().Pitch, ToBoss.Rotation().Yaw, 0.f));
+		// The bot fights locked on, like a player would, through the real lock-on.
+		if (ULockOnComponent* LockOn = BotPawn->FindComponentByClass<ULockOnComponent>())
+		{
+			if (!LockOn->IsLocked() && LockOn->TryLock())
+			{
+				UE_LOG(LogDuel, Display, TEXT("Bot locked on %s."), *GetNameSafe(LockOn->GetTarget()));
+			}
+		}
 		if (ToBoss.Size2D() > EngageDistance)
 		{
 			Inject(Input->MoveAction, FVector2D(0.f, 1.f));

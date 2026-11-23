@@ -10,6 +10,7 @@ namespace DuelTags
 	UE_DEFINE_GAMEPLAY_TAG(State_Dodging, "State.Dodging");
 	UE_DEFINE_GAMEPLAY_TAG(State_SuperArmor, "State.SuperArmor");
 	UE_DEFINE_GAMEPLAY_TAG(State_Flinching, "State.Flinching");
+	UE_DEFINE_GAMEPLAY_TAG(State_Healing, "State.Healing");
 
 	UE_DEFINE_GAMEPLAY_TAG(Window_BufferOpen, "Input.BufferOpen");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Combo, "Window.Combo");

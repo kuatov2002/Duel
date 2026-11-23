@@ -71,6 +71,7 @@ void UCombatComponent::ResetCombatState()
 	InputBuffer.Reset();
 	WindowCounts.Reset();
 	LivesLeft = GetData().Lives;
+	HealChargesLeft = GetData().HealCharges;
 	HitsTakenInARow = 0;
 	LastHitTakenGameTime = -1.e9;
 	if (SlowMotionEndRealTime > 0.0)
@@ -580,6 +581,10 @@ bool UCombatComponent::CanStartNow(EActionInput Input) const
 	{
 		return false;
 	}
+	if (Input == EActionInput::Heal && HealChargesLeft <= 0)
+	{
+		return false;
+	}
 	if (!CurrentAction)
 	{
 		return true;
@@ -748,7 +753,9 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 	if (Character && Action->TravelDistance > 0.f)
 	{
 		// The clip stays in place; the capsule is pushed at constant speed in the chosen direction.
-		const float Yaw = Character->GetController() ? Character->GetControlRotation().Yaw : Character->GetActorRotation().Yaw;
+		// The body's own frame, not the camera's: without lock-on the two differ, and a lunge
+		// must go where the fighter faces.
+		const float Yaw = Character->GetActorRotation().Yaw;
 		const FVector2D Stick = (!Action->bTravelAlongInput || ActionDirection.IsNearlyZero()) ? FVector2D(0.f, 1.f) : ActionDirection.GetSafeNormal();
 		const FRotationMatrix Basis(FRotator(0.f, Yaw, 0.f));
 		const FVector WorldDirection = Basis.GetUnitAxis(EAxis::X) * Stick.Y + Basis.GetUnitAxis(EAxis::Y) * Stick.X;
@@ -849,6 +856,13 @@ void UCombatComponent::EndAction()
 	if (!CurrentAction)
 	{
 		return;
+	}
+	if (CurrentAction->HealFraction > 0.f && HealChargesLeft > 0 && !IsDead())
+	{
+		// Only here, at the natural end: every interruption goes through ClearActionState instead,
+		// so a heal that was knocked out of restores nothing and keeps its charge (DECISIONS, D19).
+		--HealChargesLeft;
+		Health = FMath::Min(GetData().MaxHealth, Health + GetData().MaxHealth * CurrentAction->HealFraction);
 	}
 	ClearActionState();
 	// Back to neutral: anything still waiting in the buffer may run now.

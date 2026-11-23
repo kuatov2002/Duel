@@ -71,7 +71,7 @@ public:
 	FVector2D GetActionDirection() const { return ActionDirection; }
 	int32 GetNumBufferedInputs() const { return InputBuffer.Num(); }
 
-	/** The stick right now. Fed every frame by the pawn. */
+	/** The stick right now, in the fighter's own frame: x to its right, y ahead of it. Fed every frame by the pawn. */
 	void SetMoveIntent(const FVector2D& Intent) { MoveIntent = Intent; }
 	FVector2D GetMoveIntent() const { return MoveIntent; }
 
@@ -112,6 +112,7 @@ public:
 	void ReceiveDeathblow(UCombatComponent* By);
 
 	int32 GetLivesLeft() const { return LivesLeft; }
+	int32 GetHealChargesLeft() const { return HealChargesLeft; }
 
 	/** Plays a pose or reaction that is not an action: it locks nothing and is skipped while an action runs. */
 	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
@@ -208,6 +209,7 @@ private:
 	float Health = 0.f;
 	float Posture = 0.f;
 	int32 LivesLeft = 1;
+	int32 HealChargesLeft = 0;
 
 	int32 HitsTakenInARow = 0;
 	double LastHitTakenGameTime = -1.e9;

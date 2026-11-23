@@ -67,6 +67,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Attack")
 	FAttackData Hit;
 
+	/**
+	 * Share of maximum health restored when the action runs to its end (section 2.9). An action
+	 * that is knocked out of before the end restores nothing and keeps its charge.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ClampMin = 0, ClampMax = 1))
+	float HealFraction = 0.f;
+
 	/** Action an attack press chains into while this action's combo window is open. */
 	UPROPERTY(EditAnywhere, Category = "Attack")
 	TObjectPtr<UActionData> ComboNext;
