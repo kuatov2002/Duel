@@ -1,7 +1,7 @@
 """Generates the placeholder outcome sounds (own work, no licence needed).
 
 Each outcome must be told apart by ear alone, so they differ in pitch and texture:
-perfect = bright ring, late = dull clank, guard = low thud, hit = noisy smack.
+perfect = bright ring, late = dull clank, guard = low thud, hit = heavy low thump.
 Run: python Scripts/MakePlaceholderSounds.py  ->  SourceAudio/*.wav
 """
 import math
@@ -38,4 +38,5 @@ os.makedirs(OUT_DIR, exist_ok=True)
 render("SFX_PerfectDeflect", 0.45, [(2350, 1.0), (3520, 0.6), (5280, 0.3)], noise=0.15, decay=11.0)
 render("SFX_LateDeflect", 0.25, [(880, 1.0), (1170, 0.5)], noise=0.5, decay=22.0, lowpass=0.4)
 render("SFX_Guard", 0.22, [(170, 1.0), (255, 0.4)], noise=0.6, decay=26.0, lowpass=0.08)
-render("SFX_Hit", 0.28, [(95, 0.7)], noise=1.2, decay=20.0, lowpass=0.25)
+# A hit on a body needs weight: most of its energy sits below 200 Hz, with a short dull crack on top.
+render("SFX_Hit", 0.42, [(55, 1.0), (82, 0.9), (124, 0.5)], noise=0.45, decay=11.0, lowpass=0.1)

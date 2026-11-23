@@ -128,6 +128,8 @@ public:
 	bool IsGuardHeld() const { return bGuardHeld; }
 	bool IsPostureBroken() const;
 	bool IsInHitstop() const { return HitstopEndRealTime > 0.0; }
+	/** Game time at which the newest unspent guard press opened its deflect window. */
+	double GetDeflectPressTime() const { return PressGameTime; }
 	/** Jumping or falling. In the air nothing but landing is allowed: no attack, deflect, guard, step or heal. */
 	bool IsAirborne() const;
 
@@ -180,6 +182,8 @@ private:
 	/** Runs the oldest queued press that the rules allow now and drops the rest. */
 	void DrainBuffer();
 	void ClearActionState();
+	/** Drops the current action so the guard can come up. */
+	void CancelActionForGuard();
 	void HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted);
 	/** The directional variant of an action for a direction (x right, y forward), or the action itself. */
 	const UActionData* PickVariant(const UActionData* Action, const FVector2D& Direction) const;
@@ -220,6 +224,10 @@ private:
 	bool bGuardInputDown = false;
 	/** Whether the character is actually guarding right now. */
 	bool bGuardHeld = false;
+	/** The guard button went down while the current action was running. */
+	bool bGuardPressedThisAction = false;
+	/** Inside StartAction: windows opening now are the action's first frame, not a point where it "became" cancellable. */
+	bool bStartingAction = false;
 	/** Game time of the newest guard press that has not been spent on a deflect. */
 	double PressGameTime = -1.e9;
 	/** Perfect window that press earned, frozen at press time so later spam cannot change it. */

@@ -26,6 +26,8 @@ namespace
 	// Not zero: a fully stopped actor divides by zero in a few animation and movement paths.
 	constexpr float HitstopDilation = 0.02f;
 	constexpr int32 MaxRecentExchanges = 8;
+	// Blend between whatever the body was doing and the guard; the guard montage blends in as fast.
+	constexpr float GuardBlendSeconds = 0.05f;
 	// A press further than this from a hit is unrelated to it; only used for the debug readout.
 	constexpr double PressRelevanceSeconds = 1.0;
 }
@@ -606,12 +608,21 @@ bool UCombatComponent::TryActivateOrBuffer(EActionInput Input, const FVector2D& 
 
 	if (CanStartNow(Input))
 	{
+		if (Input == EActionInput::Guard || Input == EActionInput::Dodge)
+		{
+			InputBuffer.Reset();
+		}
 		return Execute(Input, Direction);
 	}
-	if (StateTags.HasTagExact(DuelTags::Window_BufferOpen))
+	// A defensive press is never dropped while an action is in the way: it waits for the first
+	// frame that may be cancelled (DECISIONS, D21). The buffer gate on the montage is for
+	// everything else, so that an attack mashed early does not come out later.
+	const bool bDefensive = Input == EActionInput::Guard || Input == EActionInput::Dodge;
+	if (bDefensive ? CurrentAction != nullptr : StateTags.HasTagExact(DuelTags::Window_BufferOpen))
 	{
 		InputBuffer.Add({ Input, Direction, RealTime() });
 	}
+	bGuardPressedThisAction |= Input == EActionInput::Guard && CurrentAction != nullptr;
 	return false;
 }
 
@@ -623,21 +634,27 @@ void UCombatComponent::ReleaseInput(EActionInput Input)
 	}
 }
 
+void UCombatComponent::CancelActionForGuard()
+{
+	if (!CurrentAction)
+	{
+		return;
+	}
+	const UActionData* Cancelled = CurrentAction;
+	ClearActionState();
+	if (UAnimInstance* Anim = GetAnimInstance())
+	{
+		// As short as the guard pose's own blend-in: the body must not linger in the swing.
+		Anim->Montage_Stop(GuardBlendSeconds, Cancelled->Montage);
+	}
+}
+
 bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
 {
 	if (Input == EActionInput::Guard)
 	{
-		if (CurrentAction)
-		{
-			// Guard is an Instant cancel: the attack is dropped, not finished.
-			const UActionData* Cancelled = CurrentAction;
-			ClearActionState();
-			const ACharacter* Character = Cast<ACharacter>(GetOwner());
-			if (UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr)
-			{
-				Anim->Montage_Stop(0.1f, Cancelled->Montage);
-			}
-		}
+		// Guard is an Instant cancel: the attack is dropped, not finished.
+		CancelActionForGuard();
 		// A queued tap still deflects when it finally runs, even though the button is already up.
 		const bool bStillDown = bGuardInputDown;
 		PressGuard();
@@ -773,7 +790,9 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 
 	OnActionStarted.Broadcast(Action);
 	// Windows that start at the first frame (cancel into guard, for one) are open at once.
+	bStartingAction = true;
 	RefreshWindows();
+	bStartingAction = false;
 }
 
 void UCombatComponent::RefreshWindows()
@@ -843,6 +862,7 @@ void UCombatComponent::ClearActionState()
 	WindowCounts.Reset();
 	MontageWindows.Reset();
 	CurrentAction = nullptr;
+	bGuardPressedThisAction = false;
 	TrackingRate = 0.f;
 	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
 	{
@@ -884,6 +904,18 @@ void UCombatComponent::OpenWindow(FGameplayTag WindowTag)
 	{
 		StateTags.AddTag(WindowTag);
 		DrainBuffer();
+		// Holding is a state, not an event: a button pressed during this action and still down
+		// when the action can first be left raises the guard, even if the press itself has aged
+		// out of the buffer. No deflect window: that belongs to a press, and this one is old.
+		// A button that was already down when the action began waits for its end instead,
+		// or holding guard would cut every attack and step short.
+		if (WindowTag == DuelTags::Window_Cancel_Guard && !bStartingAction && CurrentAction && bGuardPressedThisAction
+			&& bGuardInputDown && !bGuardHeld && !IsDead() && !IsPostureBroken() && !IsAirborne())
+		{
+			CancelActionForGuard();
+			InputBuffer.Reset();
+			SetGuarding(true);
+		}
 	}
 }
 
@@ -903,7 +935,20 @@ void UCombatComponent::DrainBuffer()
 	const double MaxAge = GetData().InputBufferSeconds;
 	InputBuffer.RemoveAll([Now, MaxAge](const FBufferedInput& Entry) { return Now - Entry.RealTime > MaxAge; });
 
-	// Oldest first, one action per window; whatever is left is discarded so a mash does not
+	// Defence first, the newest press of it: it outranks any attack queued with it and wipes
+	// the queue, so nothing swings after the player asked to defend.
+	for (int32 Index = InputBuffer.Num() - 1; Index >= 0; --Index)
+	{
+		const FBufferedInput Entry = InputBuffer[Index];
+		if ((Entry.Input == EActionInput::Guard || Entry.Input == EActionInput::Dodge) && CanStartNow(Entry.Input))
+		{
+			InputBuffer.Reset();
+			Execute(Entry.Input, Entry.Direction);
+			return;
+		}
+	}
+
+	// Then oldest first, one action per window; whatever is left is discarded so a mash does not
 	// play out as a string of unwanted actions.
 	for (int32 Index = 0; Index < InputBuffer.Num(); ++Index)
 	{

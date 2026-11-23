@@ -15,11 +15,14 @@ The script prints what it kept and where that differs from the document's number
 Every timing here is in REAL seconds, as the design document gives them. Clips are fitted to
 those timings, not the other way round. An attack clip is cut into three pieces, each with its
 own play rate baked into the montage (UMontageRetime.SetPieces):
-  - wind-up: the clip up to where the blade starts to fly, fitted to the startup frames;
-  - swing: the whole fast part of the arc, measured from the speed of the sword tip, fitted to
-    the active frames, so the blade is at its fastest exactly while it can hit;
-  - recovery: a fixed length of clip after the swing, fitted to the recovery frames; the long
-    return to idle after that is left out.
+  - wind-up: the end of the clip's wind-up, at most 1.25 times faster than authored, so the
+    raised pose is held long enough to read; the start of the wind-up is skipped instead of
+    being squeezed in;
+  - swing: the whole fast part of the arc, measured from the speed of the sword tip, played
+    over 0.10 to 0.15 s. The 4 active frames are the damage window, not the arc: they sit on
+    the fastest moment of it, with the blade already moving before and still moving after;
+  - follow-through: the clip after the arc at about its own speed; the long return to idle
+    after that is left out.
 Montage time of an attack is therefore real time, and its windows sit at the document's numbers.
 Steps and reactions keep one play rate for the whole clip, set on the action.
 """
@@ -61,8 +64,8 @@ def load_or_create(path, asset_class, factory):
 
 
 def measure_swing(sequence, search_from, search_to, share=0.25):
-    """Clip times (from, to) of the swing: the stretch around the fastest moment of the sword
-    tip, inside the search range, where the tip keeps at least `share` of that top speed."""
+    """Clip times (from, to, fastest) of the swing: the stretch around the fastest moment of the
+    sword tip, inside the search range, where the tip keeps at least `share` of that top speed."""
     options = unreal.AnimPoseEvaluationOptions()
     step = 1.0 / 120.0
     count = int(sequence.get_play_length() / step)
@@ -81,7 +84,7 @@ def measure_swing(sequence, search_from, search_to, share=0.25):
         first -= 1
     while last < count - 1 and speeds[last + 1] >= speeds[peak] * share:
         last += 1
-    return first * step, (last + 1) * step
+    return first * step, (last + 1) * step, (peak + 0.5) * step
 
 
 def measure_strike(sequence, search_from, search_to):
@@ -218,19 +221,28 @@ def make_action(name, montage, timing, state_tag, damage=0.0, travel_cm=0.0, tra
     return action
 
 
-def plain_montage(name, clip):
-    """A montage with no windows, for poses and reactions."""
+def plain_montage(name, clip, blend_in=0.1, slot=None):
+    """A montage with no windows, for poses and reactions. The blend-in and the slot are
+    enforced on every run: they are part of how responsive the pose is, not hand tuning."""
     sequence = eal.load_asset(ANIMS + clip)
     factory = unreal.AnimMontageFactory()
     factory.set_editor_property('source_animation', sequence)
     factory.set_editor_property('target_skeleton', sequence.get_editor_property('skeleton'))
     montage, created = load_or_create('%s/AM_%s' % (OUT, name), unreal.AnimMontage, factory)
     if created:
-        for prop in ('blend_in', 'blend_out'):
-            blend = montage.get_editor_property(prop)
-            blend.set_editor_property('blend_time', 0.1)
-            montage.set_editor_property(prop, blend)
-        eal.save_asset(montage.get_path_name())
+        blend = montage.get_editor_property('blend_out')
+        blend.set_editor_property('blend_time', 0.1)
+        montage.set_editor_property('blend_out', blend)
+    blend = montage.get_editor_property('blend_in')
+    blend.set_editor_property('blend_time', blend_in)
+    montage.set_editor_property('blend_in', blend)
+    if slot:
+        tracks = montage.get_editor_property('slot_anim_tracks')
+        track = tracks[0]
+        track.set_editor_property('slot_name', slot)
+        tracks[0] = track
+        montage.set_editor_property('slot_anim_tracks', tracks)
+    eal.save_asset(montage.get_path_name(), False)
     return montage
 
 
@@ -252,7 +264,11 @@ ATTACK_WINDOWS = [
     (unreal.ANS_BufferOpen, STARTUP, END, None),
     (unreal.ANS_ComboWindow, HIT_END + 0.08, END, None),
 ]
-# (clip, where to look for the swing, clip seconds kept after the swing as recovery, lunge in cm).
+# The arc on screen lasts this long in real time, and no piece of a clip runs much faster than authored.
+ARC_MIN, ARC_MAX = 0.10, 0.15
+MAX_SPEEDUP = 1.25
+FOLLOW_THROUGH_RATE = 1.1
+# (clip, where to look for the swing, unused, lunge in cm).
 # The clips have no root motion, so the step into the target is added in code during the startup.
 # The third slash is wide and reaches about 50 cm less than the first two: it lunges further,
 # so that a combo started at the edge of range does not whiff on its last hit.
@@ -283,15 +299,22 @@ actions = []
 for number, (clip, search, recovery_clip, lunge_cm) in enumerate(ATTACK_CLIPS, start=1):
     name = 'Attack%d' % number
     sequence = eal.load_asset(ANIMS + clip)
-    swing_from, swing_to = measure_swing(sequence, search[0], search[1])
-    pieces = [(0.0, 0.0), (STARTUP, swing_from), (HIT_END, swing_to), (TOTAL, swing_to + recovery_clip),
+    swing_from, swing_to, fastest = measure_swing(sequence, search[0], search[1])
+    arc = min(ARC_MAX, max(ARC_MIN, (swing_to - swing_from) / MAX_SPEEDUP))
+    arc_rate = (swing_to - swing_from) / arc
+    # The fastest moment of the blade goes to the middle of the damage window.
+    arc_from = STRIKE - (fastest - swing_from) / arc_rate
+    arc_to = arc_from + arc
+    clip_from = max(0.0, swing_from - arc_from * MAX_SPEEDUP)
+    clip_to = swing_to + (TOTAL - arc_to) * FOLLOW_THROUGH_RATE
+    pieces = [(0.0, clip_from), (arc_from, swing_from), (arc_to, swing_to), (TOTAL, clip_to),
               # The action ends at TOTAL; the montage needs clip left to play while it blends out.
-              (TOTAL + TAIL, swing_to + recovery_clip + TAIL)]
+              (TOTAL + TAIL, clip_to + TAIL * FOLLOW_THROUGH_RATE)]
     timing = Timing(TOTAL, 0.0, TOTAL)  # the rates are in the montage: its time is real time
     montage = make_montage(name, sequence, timing, ATTACK_WINDOWS, pieces)
     actions.append(make_action(name, montage, timing, 'State.Attacking', damage=20.0, travel_cm=lunge_cm, travel_seconds=STARTUP))
-    report.append('%s: swing in clip %.3f..%.3f s, rates %.2f wind-up, %.2f swing, %.2f recovery' % (
-        name, swing_from, swing_to, swing_from / STARTUP, (swing_to - swing_from) / ACTIVE, recovery_clip / (TOTAL - HIT_END)))
+    report.append('%s: clip %.3f..%.3f..%.3f s; arc %.3f..%.3f s real (%.3f s); rates %.2f wind-up, %.2f arc, %.2f follow-through' % (
+        name, clip_from, swing_from, swing_to, arc_from, arc_to, arc, (swing_from - clip_from) / arc_from, arc_rate, FOLLOW_THROUGH_RATE))
 actions[0].set_editor_property('combo_next', actions[1])
 actions[1].set_editor_property('combo_next', actions[2])
 
@@ -343,11 +366,12 @@ deathblow_timing = Timing(1.0, 0.0, deathblow_strike + 0.45, deathblow_strike, 0
 deathblow = make_action('Deathblow', plain_montage('Deathblow', 'Attack_PrimaryB'), deathblow_timing, 'State.Invulnerable')
 
 # ----- Heal, section 2.9: 0.9 s with no cancel windows, 40% of health when it ends.
-# No drinking clip in the pack: his spell cast stands in. The buffer opens for the last quarter
-# second so a press made just before the end is not lost.
+# No drinking clip in the pack. The first 0.9 s of his recall stand in: of the short clips that
+# are not combat it moves the sword least (the spell cast used before read as a sword swing).
+# The buffer opens for the last quarter second so a press made just before the end is not lost.
 HEAL_SECONDS = 0.9
-heal_sequence = eal.load_asset(ANIMS + 'Cast')
-heal_timing = Timing(HEAL_SECONDS, 0.0, min(1.2, heal_sequence.get_play_length() * HEAL_SECONDS / (HEAL_SECONDS + TAIL)))
+heal_sequence = eal.load_asset(ANIMS + 'Recall')
+heal_timing = Timing(HEAL_SECONDS, 0.0, HEAL_SECONDS)
 heal_montage = make_montage('Heal', heal_sequence, heal_timing, [(unreal.ANS_BufferOpen, 0.65, END, None)])
 heal = make_action('Heal', heal_montage, heal_timing, 'State.Healing')
 heal.set_editor_property('heal_fraction', 0.4)
@@ -378,8 +402,10 @@ player.set_editor_property('weapon_mid_socket', 'WeaponMid')
 player.set_editor_property('weapon_tip_socket', 'WeaponTip')
 player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], unreal.ActionInput.DODGE: steps[0], unreal.ActionInput.HEAL: heal})
 # No guard stance in the pack: his one-frame targeting pose is held instead.
-player.set_editor_property('guard_montage', plain_montage('GuardPose', 'RMB_Targeting'))
-player.set_editor_property('deflect_montage', plain_montage('DeflectReact', 'Deflect_InPlace'))
+# Guard and deflect live on the upper body (from spine_01 up): the legs keep playing the
+# locomotion, so walking behind a guard does not slide. Blend-in 0.05 s: section 2.4, no lag.
+player.set_editor_property('guard_montage', plain_montage('GuardPose', 'RMB_Targeting', blend_in=0.05, slot='UpperBody'))
+player.set_editor_property('deflect_montage', plain_montage('DeflectReact', 'Deflect_InPlace', blend_in=0.05, slot='UpperBody'))
 player.set_editor_property('hit_react_montage', None)  # replaced by the flinch action
 player.set_editor_property('posture_break_montage', plain_montage('GuardBreak', 'Stun_Start'))
 player.set_editor_property('flinch_action', flinches[0])

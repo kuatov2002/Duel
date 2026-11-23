@@ -39,6 +39,8 @@ namespace
 	// Section 2.1: run, and strafe while locked on; turn rates out of and in lock-on.
 	constexpr float RunSpeed = 450.f;
 	constexpr float StrafeSpeed = 300.f;
+	// Walking behind a raised guard: slower than a strafe, the price of being covered.
+	constexpr float GuardWalkSpeed = 200.f;
 	constexpr float FreeTurnRate = 720.f;
 	constexpr float LockedTurnRate = 540.f;
 
@@ -149,10 +151,14 @@ void ADuelPlayerCharacter::Tick(float DeltaTime)
 
 	const AActor* Target = LockOn->GetTarget();
 	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	Movement->bOrientRotationToMovement = !Target;
-	Movement->bUseControllerDesiredRotation = Target != nullptr;
-	Movement->RotationRate.Yaw = Target ? LockedTurnRate : FreeTurnRate;
-	Movement->MaxWalkSpeed = Target ? StrafeSpeed : RunSpeed;
+	// Guarding strafes like lock-on does: the body keeps facing the way the camera looks while
+	// the legs play the directional locomotion under the guard's upper-body pose.
+	const bool bGuarding = Combat->IsGuardHeld();
+	const bool bStrafe = Target || bGuarding;
+	Movement->bOrientRotationToMovement = !bStrafe;
+	Movement->bUseControllerDesiredRotation = bStrafe;
+	Movement->RotationRate.Yaw = bStrafe ? LockedTurnRate : FreeTurnRate;
+	Movement->MaxWalkSpeed = bGuarding ? GuardWalkSpeed : Target ? StrafeSpeed : RunSpeed;
 
 	const float Arm = FVector::Dist(Camera->GetComponentLocation(), CameraBoom->GetComponentLocation());
 	const float Squeeze = 1.f - FMath::Clamp(Arm / SqueezedArm, 0.f, 1.f);
@@ -259,9 +265,10 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 	const FVector World = CameraYaw.GetUnitAxis(EAxis::X) * Axis.Y + CameraYaw.GetUnitAxis(EAxis::Y) * Axis.X;
 	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(World);
 	Combat->SetMoveIntent(FVector2D(Local.Y, Local.X));
-	if (Combat->IsActionActive())
+	if (Combat->IsActionActive() || Combat->IsPostureBroken())
 	{
 		// Attacks and steps move by root motion only: exact distance, predictable spacing.
+		// A broken guard roots the fighter: the stagger is a full-body pose.
 		return;
 	}
 	if (GetWorld()->GetTimeSeconds() < LandingLockUntil)

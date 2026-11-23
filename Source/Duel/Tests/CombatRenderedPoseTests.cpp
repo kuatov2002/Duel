@@ -25,8 +25,14 @@ namespace
 	constexpr float FrameSeconds = 1.f / 120.f;
 	/** Blend-in, leg IK and compression leave a couple of centimetres; a missing montage leaves tens. */
 	constexpr float ToleranceCm = 6.f;
-	/** The active window is 67 ms; the visible swing may spill a frame or two around it, not more. */
-	constexpr float MaxSwingSeconds = 0.09f;
+	/**
+	 * The visible arc of a swing. The 4 active frames are the damage window, not the whole arc:
+	 * shorter than this the blade has no weight, longer and it drags.
+	 */
+	constexpr float MinSwingSeconds = 0.09f;
+	// The design asks for about 0.10 to 0.15 s; the measured arc also counts the frames on both
+	// edges where the blade is only just above the threshold.
+	constexpr float MaxSwingSeconds = 0.18f;
 
 	struct FRenderRig
 	{
@@ -93,6 +99,7 @@ bool FRenderedAttackPoseTest::RunTest(const FString& Parameters)
 		float ActivePath = 0.f;
 		float PeakSpeed = 0.f;
 		TArray<float> Speeds;
+		TArray<bool> ActiveAt;
 		FVector LastTip = Rig.Rendered(Tip);
 		for (int32 Frame = 0; Frame < 120 && Rig.Combat->IsActionActive(); ++Frame)
 		{
@@ -101,6 +108,7 @@ bool FRenderedAttackPoseTest::RunTest(const FString& Parameters)
 			const float Moved = FVector::Dist(LastTip, NowTip);
 			LastTip = NowTip;
 			Speeds.Add(Moved / FrameSeconds);
+			ActiveAt.Add(Rig.Combat->StateTags.HasTagExact(DuelTags::Window_HitActive));
 			if (ActiveFrames == 0 && !Rig.Combat->StateTags.HasTagExact(DuelTags::Window_HitActive))
 			{
 				++StartupFrames;
@@ -142,9 +150,9 @@ bool FRenderedAttackPoseTest::RunTest(const FString& Parameters)
 		const float SwingSeconds = (SwingLast - SwingFirst + 1) * FrameSeconds;
 		UE_LOG(LogDuel, Display, TEXT("BladeSpeed %s: startup %.3f s, active %.3f s, tip path in active %.0f cm, mean %.0f cm/s, peak %.0f cm/s; whole swing %.3f s (from %.3f s), %.0f cm, mean %.0f cm/s"),
 			*Name, StartupFrames * FrameSeconds, ActiveSeconds, ActivePath, MeanSpeed, PeakSpeed, SwingSeconds, SwingFirst * FrameSeconds, SwingPath, SwingPath / SwingSeconds);
-		// The arc must be over about when the active frames are. A swing that brakes at the
-		// strike and drifts through its second half reads as weak (PLAYTEST_REPORT, blade speed).
-		TestTrue(FString::Printf(TEXT("%s: the whole swing is one fast arc (%.3f s)"), *Name, SwingSeconds), SwingSeconds < MaxSwingSeconds);
+		TestTrue(FString::Printf(TEXT("%s: the arc has weight and does not drag (%.3f s)"), *Name, SwingSeconds), SwingSeconds >= MinSwingSeconds && SwingSeconds <= MaxSwingSeconds);
+		TestTrue(Name + TEXT(": the damage window sits on the fastest part of the arc"), ActiveAt.IsValidIndex(Fastest) && ActiveAt[Fastest]);
+		TestTrue(FString::Printf(TEXT("%s: the blade is faster inside the damage window than over the whole arc (%.0f against %.0f cm/s)"), *Name, MeanSpeed, SwingPath / SwingSeconds), MeanSpeed > SwingPath / SwingSeconds);
 		// Section 2.2 timings survive whatever the play rates do: startup 11 frames, active 4 (at 60 fps).
 		TestEqual(Name + TEXT(": startup length"), StartupFrames * FrameSeconds, 11.f / 60.f, 0.02f);
 		TestEqual(Name + TEXT(": active length"), ActiveSeconds, 4.f / 60.f, 0.02f);
@@ -166,7 +174,9 @@ bool FRenderedGuardPoseTest::RunTest(const FString& Parameters)
 
 	const float Error = Rig.ErrorAgainstClip(Tip);
 	TestTrue(TEXT("a guard pose is playing"), Error >= 0.f);
-	TestTrue(FString::Printf(TEXT("rendered sword tip is where the guard pose puts it (error %.1f cm)"), Error), Error >= 0.f && Error < ToleranceCm);
+	// The guard is an upper-body pose laid over the idle legs and hips, so the sword sits a
+	// little off the full-body clip. Not shown at all would be 50 cm and more.
+	TestTrue(FString::Printf(TEXT("rendered sword tip is where the guard pose puts it (error %.1f cm)"), Error), Error >= 0.f && Error < 20.f);
 	const float Moved = FVector::Dist(IdleTip, Rig.Rendered(Tip));
 	TestTrue(FString::Printf(TEXT("guarding visibly moves the sword (moved %.0f cm)"), Moved), Moved > 15.f);
 
@@ -235,6 +245,131 @@ bool FStrafeDirectionTest::RunTest(const FString& Parameters)
 		const float Error = FMath::Abs(FMath::FindDeltaAngleDegrees(Anim->Direction, Expected[Index]));
 		TestTrue(FString::Printf(TEXT("moving %s gives direction %.0f (got %.0f)"), Names[Index], Expected[Index], Anim->Direction), Error < 1.f);
 		TestTrue(FString::Printf(TEXT("moving %s gives speed 300 (got %.0f)"), Names[Index], Anim->Speed), FMath::IsNearlyEqual(Anim->Speed, 300.f, 1.f));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGuardLatencyTest, "Duel.Guard.LatencyInEveryState", RenderTestFlags)
+bool FGuardLatencyTest::RunTest(const FString& Parameters)
+{
+	// Responsiveness of the guard button, measured the way the player meets it: from the press
+	// to the deflect window being open, and to the guard pose showing on the rendered mesh.
+	const FName Tip = TEXT("WeaponTip");
+	const float Frame = 1.f / 60.f;
+	const float PoseFrames = 3.f;
+	// The sword counts as "in guard" within this distance of where a settled guard holds it.
+	const float PoseTolerance = 15.f;
+
+	FVector GuardTip;
+	{
+		FRenderRig Rig;
+		Rig.Combat->TryActivateOrBuffer(EActionInput::Guard);
+		Rig.World.Advance(0.5f);
+		GuardTip = Rig.Rendered(Tip);
+	}
+
+	enum class EState { Idle, Run, Attack, Step, Flinch };
+	struct FCase
+	{
+		const TCHAR* Name;
+		EState State;
+		int32 AttackNumber;
+		/** Seconds into the state at which the button goes down. */
+		float PressAt;
+		/** Longest the deflect window may wait: 0 where the cancel table says "at once". */
+		float MaxWindowDelay;
+	};
+	const float Startup = 11.f / 60.f;
+	const float Active = 4.f / 60.f;
+	TArray<FCase> Cases = {
+		{ TEXT("idle"), EState::Idle, 0, 0.f, 0.f },
+		{ TEXT("run"), EState::Run, 0, 0.f, 0.f },
+		// Cancel table: a step may be left for the guard after 0.2 s, a flinch after 0.25 s.
+		{ TEXT("step, 0.05 s in"), EState::Step, 0, 0.05f, 0.15f },
+		{ TEXT("step, 0.25 s in"), EState::Step, 0, 0.25f, 0.f },
+		// The hit that causes the flinch also freezes the fighter for its 80 ms of hitstop, so in
+		// real time the guard is back 0.33 s after contact.
+		{ TEXT("flinch, 0.05 s after the hit"), EState::Flinch, 0, 0.05f, 0.25f + 0.08f - 0.05f },
+		{ TEXT("flinch, 0.36 s after the hit"), EState::Flinch, 0, 0.36f, 0.f },
+	};
+	static const TCHAR* AttackNames[3][3] = {
+		{ TEXT("attack 1 startup"), TEXT("attack 1 active, first frame"), TEXT("attack 1 recovery") },
+		{ TEXT("attack 2 startup"), TEXT("attack 2 active, first frame"), TEXT("attack 2 recovery") },
+		{ TEXT("attack 3 startup"), TEXT("attack 3 active, first frame"), TEXT("attack 3 recovery") } };
+	for (int32 Number = 1; Number <= 3; ++Number)
+	{
+		Cases.Add({ AttackNames[Number - 1][0], EState::Attack, Number, 0.08f, 0.f });
+		// The worst case of all: the button goes down as the damage window opens.
+		Cases.Add({ AttackNames[Number - 1][1], EState::Attack, Number, Startup + 0.004f, Active });
+		Cases.Add({ AttackNames[Number - 1][2], EState::Attack, Number, 0.35f, 0.f });
+	}
+
+	for (const FCase& Case : Cases)
+	{
+		FRenderRig Rig;
+		switch (Case.State)
+		{
+		case EState::Run:
+			// Movement is disabled in the rig, so the velocity stays what is set here.
+			Rig.Player->GetCharacterMovement()->Velocity = FVector(450.f, 0.f, 0.f);
+			Rig.World.Advance(0.3f);
+			break;
+		case EState::Attack:
+			Rig.Combat->TryActivateOrBuffer(EActionInput::Attack);
+			for (int32 Chained = 1; Chained < Case.AttackNumber; ++Chained)
+			{
+				for (int32 Tick = 0; Tick < 120 && !Rig.Combat->StateTags.HasTagExact(DuelTags::Window_Combo); ++Tick)
+				{
+					Rig.World.Tick(FrameSeconds);
+				}
+				Rig.Combat->TryActivateOrBuffer(EActionInput::Attack);
+			}
+			break;
+		case EState::Step:
+			Rig.Combat->TryActivateOrBuffer(EActionInput::Dodge, FVector2D(0.f, 1.f));
+			break;
+		case EState::Flinch:
+		{
+			FAttackData Blow;
+			Blow.Damage = 10.f;
+			Rig.Combat->ResolveIncomingHit(Blow);
+			break;
+		}
+		default:
+			break;
+		}
+		// 240 fps up to the press, so the button goes down where the case says, not a frame late.
+		Rig.World.Advance(Case.PressAt, 240.f);
+
+		const double PressTime = Rig.World.Now();
+		Rig.Combat->TryActivateOrBuffer(EActionInput::Guard);
+		float WindowDelay = -1.f;
+		float PoseDelay = -1.f;
+		for (int32 Tick = 0; Tick <= 40 && (WindowDelay < 0.f || PoseDelay < 0.f); ++Tick)
+		{
+			if (Tick > 0)
+			{
+				Rig.World.Tick(Frame);
+			}
+			if (WindowDelay < 0.f && Rig.Combat->GetDeflectPressTime() >= PressTime - 1.e-6)
+			{
+				WindowDelay = static_cast<float>(Rig.Combat->GetDeflectPressTime() - PressTime);
+			}
+			if (PoseDelay < 0.f && Tick > 0 && Rig.Combat->IsGuardHeld() && FVector::Dist(Rig.Rendered(Tip), GuardTip) < PoseTolerance)
+			{
+				PoseDelay = Tick * Frame;
+			}
+		}
+		UE_LOG(LogDuel, Display, TEXT("GuardLatency %s: deflect window after %.0f ms, guard pose after %.0f ms (%.0f frames at 60 fps)"),
+			Case.Name, WindowDelay * 1000.f, PoseDelay * 1000.f, PoseDelay / Frame);
+
+		const FString Name(Case.Name);
+		TestTrue(Name + TEXT(": the deflect window opens"), WindowDelay >= 0.f);
+		// One 60 fps frame of slack where a wait is allowed: windows open on frame boundaries.
+		const float Allowed = Case.MaxWindowDelay > 0.f ? Case.MaxWindowDelay + Frame : 0.001f;
+		TestTrue(FString::Printf(TEXT("%s: the deflect window opens in time (%.0f ms, allowed %.0f)"), *Name, WindowDelay * 1000.f, Allowed * 1000.f), WindowDelay <= Allowed);
+		TestTrue(FString::Printf(TEXT("%s: the guard pose shows within %.0f frames of the window (%.0f ms after the press)"), *Name, PoseFrames, PoseDelay * 1000.f),
+			PoseDelay >= 0.f && PoseDelay <= WindowDelay + (PoseFrames + 1.f) * Frame + 0.001f);
 	}
 	return true;
 }

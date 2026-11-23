@@ -143,6 +143,11 @@ bool FCancelTableTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("dodge: no early guard"), Combat->TryActivateOrBuffer(EActionInput::Guard));
 	Combat->ReleaseInput(EActionInput::Guard);
 	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
+	TestFalse(TEXT("dodge: the early guard press was kept and ran when its window opened"), Combat->IsActionActive());
+
+	Rig.Neutral();
+	Combat->TryActivateOrBuffer(EActionInput::Dodge);
+	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
 	TestFalse(TEXT("dodge: the guard window does not let an attack through"), Combat->TryActivateOrBuffer(EActionInput::Attack));
 	TestTrue(TEXT("dodge: guard after its window"), Combat->TryActivateOrBuffer(EActionInput::Guard));
 	TestFalse(TEXT("dodge: cancelled by the guard"), Combat->IsActionActive());
@@ -153,14 +158,48 @@ bool FCancelTableTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("dodge: attack after its window"), Combat->TryActivateOrBuffer(EActionInput::Attack));
 	TestEqual(TEXT("dodge: into the first attack"), Rig.Current(), TEXT("Attack1"));
 
-	// Guard held through an action comes back up when the action ends, with no deflect window.
+	// Defence is never dropped (DECISIONS, D21). A guard press on frames that cannot be cancelled,
+	// with no buffer window open, waits for the first frame that can be, and wipes queued attacks.
+	FAttackData Hit;
+	Rig.AttackWith({ DuelTags::Window_BufferOpen.GetTag() });
+	Combat->TryActivateOrBuffer(EActionInput::Attack);
 	Rig.AttackWith({});
 	Combat->TryActivateOrBuffer(EActionInput::Guard);
-	TestFalse(TEXT("held guard waits for the attack"), Combat->IsGuardHeld());
-	Combat->EndAction();
-	TestTrue(TEXT("held guard comes up when the attack ends"), Combat->IsGuardHeld());
-	FAttackData Hit;
+	TestFalse(TEXT("active: the guard waits"), Combat->IsGuardHeld());
+	TestEqual(TEXT("active: the guard press is kept without a buffer window"), Combat->GetNumBufferedInputs(), 1);
+	Combat->OpenWindow(DuelTags::Window_BufferOpen);
+	Combat->TryActivateOrBuffer(EActionInput::Attack);
+	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
+	TestTrue(TEXT("first cancellable frame: the guard is up"), Combat->IsGuardHeld());
+	TestFalse(TEXT("the attack was cancelled"), Combat->IsActionActive());
+	TestEqual(TEXT("and the queued attack is gone"), Combat->GetNumBufferedInputs(), 0);
+	TestOutcome(*this, TEXT("a kept press deflects from the moment it runs"), Combat->ResolveIncomingHit(Hit).Outcome, EHitOutcome::PerfectDeflect);
+
+	// Holding is a state. A press too old for the buffer, with the button still down, raises a
+	// plain guard the moment the action can be left.
+	Rig.AttackWith({});
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	Rig.World.Advance(0.5f);
+	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
+	TestTrue(TEXT("held guard comes up when the action becomes cancellable"), Combat->IsGuardHeld());
+	TestFalse(TEXT("and cancels it"), Combat->IsActionActive());
 	TestOutcome(*this, TEXT("that guard is a plain guard"), Combat->ResolveIncomingHit(Hit).Outcome, EHitOutcome::Guard);
+
+	// The same at the end of an action that never opened a window.
+	Rig.AttackWith({});
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	Rig.World.Advance(0.5f);
+	Combat->EndAction();
+	TestTrue(TEXT("held guard comes up when the action ends"), Combat->IsGuardHeld());
+
+	// A button already down when the action began does not cut the action short.
+	Rig.Neutral();
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	Combat->TryActivateOrBuffer(EActionInput::Attack);
+	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
+	TestTrue(TEXT("attacking out of a held guard: the attack is not cancelled by the hold"), Combat->IsActionActive());
+	Combat->EndAction();
+	TestTrue(TEXT("and the guard returns when it ends"), Combat->IsGuardHeld());
 	return true;
 }
 
