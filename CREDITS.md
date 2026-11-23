@@ -7,6 +7,7 @@
 | Ассет | Источник | Лицензия | Где в проекте | Что используется |
 |---|---|---|---|---|
 | Paragon: Greystone | Epic Games, https://www.fab.com/listings/122fd7bf-6f12-4304-a930-cccbbacdaebc | Fab Standard License, бесплатно (Personal и Professional). Только для проектов на Unreal Engine. Товарный знак PARAGON нельзя использовать в названии и рекламе игры. | `Content/ParagonGreystone` | тело игрока, меч, клипы атак и реакций, AnimBP, искры и вспышка попадания |
+| Paragon: Twinblast | Epic Games, https://www.fab.com/listings/9fa88852-5711-42e1-94fa-2491498a64da | Fab Standard License, бесплатно (Personal и Professional). Те же условия, что у Greystone. | `Content/ParagonTwinblast`; перенесённые клипы в `Content/Duel/Retargeted` | четыре клипа `Evade_*`, перенесённые на скелет Greystone: шаг-уклонение |
 | Free Realistic Sword Sound Effects Pack | Modern Monkey Studios, https://www.fab.com/listings/041c5773-f40e-4ae6-bb8b-8a3f36b20c27 | Fab Standard License, бесплатно (Personal и Professional) | `Content/RealisticSwordSoundEffects` | звуки Perfect, Late и Guard |
 | Манекены (Manny, Quinn), прототипные меши | шаблон Third Person, Unreal Engine 5.9 | Unreal Engine EULA | `Content/Characters`, `Content/LevelPrototyping` | больше не используются игроком; оставлены для будущего ретаргетинга |
 | Базовые формы (куб, сфера) | контент движка | Unreal Engine EULA | `/Engine/BasicShapes` | куб-противник, вспышки исходов |
@@ -28,6 +29,7 @@
 ## Как восстановить паки после клонирования
 
 1. Открыть проект в редакторе, войти в Fab.
-2. Установить три пака по ссылкам выше (или попросить агента: через MCP это три вызова `InstallFabListing`).
+2. Установить паки Greystone, звуков меча и Sparks Embers по ссылкам выше (или попросить агента: через MCP это вызовы `InstallFabListing`).
 3. Выполнить в редакторе `Scripts/Editor/AddGreystoneWeaponSockets.py`: он ставит на меч сокеты `WeaponBase`, `WeaponMid`, `WeaponTip`.
-4. Ассеты действий (`Content/Duel/Actions`) уже лежат в репозитории и ссылаются на клипы Greystone; пересобирать их не нужно.
+4. Установить Paragon: Twinblast и выполнить `Scripts/Editor/RetargetEvades.py`: он переносит четыре клипа уклонения на Greystone в `Content/Duel/Retargeted`.
+5. Ассеты действий (`Content/Duel/Actions`) уже лежат в репозитории и ссылаются на клипы Greystone и на перенесённые клипы; пересобирать их не нужно.

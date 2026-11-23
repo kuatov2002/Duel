@@ -127,6 +127,8 @@ public:
 	bool IsGuardHeld() const { return bGuardHeld; }
 	bool IsPostureBroken() const;
 	bool IsInHitstop() const { return HitstopEndRealTime > 0.0; }
+	/** Jumping or falling. In the air nothing but landing is allowed: no attack, deflect, guard, step or heal. */
+	bool IsAirborne() const;
 
 	/** Perfect window the next press would get, after the spam penalty. */
 	float GetNextPerfectWindow() const;
@@ -164,13 +166,6 @@ private:
 		bool bOpen;
 	};
 
-	/** One AN_SetMontagePlayRate of the current montage. */
-	struct FMontageRateChange
-	{
-		float Time;
-		float Rate;
-	};
-
 	struct FBufferedInput
 	{
 		EActionInput Input;
@@ -195,8 +190,6 @@ private:
 	TObjectPtr<const UActionData> CurrentAction;
 
 	TArray<FMontageWindow> MontageWindows;
-	TArray<FMontageRateChange> MontageRateChanges;
-	int32 NextRateChange = 0;
 
 	TArray<FBufferedInput> InputBuffer;
 	TMap<FGameplayTag, int32> WindowCounts;

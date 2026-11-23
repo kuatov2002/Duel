@@ -26,6 +26,14 @@ namespace
 	const FLinearColor OpenColor(6.f, 4.5f, 1.f);
 	const FLinearColor DeadColor(0.08f, 0.08f, 0.08f);
 
+	// Being struck: the cube is knocked back and springs home, and its body flashes. Timed on
+	// the cube's own clock, so both hold still through the hitstop and release after it.
+	const FLinearColor StruckColor(8.f, 8.f, 8.f);
+	constexpr float JoltSeconds = 0.18f;
+	constexpr float JoltFlashSeconds = 0.04f; // plus the hitstop: 4 to 6 frames on screen
+	constexpr float JoltOnHitCm = 22.f;
+	constexpr float JoltOnGuardCm = 9.f;
+
 	/** Pose of strike number Index; odd strikes of an alternating attack are mirrored. */
 	FRotator SidedPose(const FGreyboxAttack& Attack, const FRotator& Pose, int32 Index)
 	{
@@ -123,6 +131,23 @@ void AGreyboxBoss::HandleLifeLost()
 void AGreyboxBoss::HandleHitTaken(const FHitResolution& Resolution)
 {
 	bCounterPending |= Resolution.bAutoDeflected;
+
+	// Visible on every blow that lands, super armor or not: the armor keeps the attack going,
+	// it must not make the hit look like a miss.
+	const bool bBody = Resolution.Outcome == EHitOutcome::Hit;
+	if (bBody || Resolution.Outcome == EHitOutcome::Guard)
+	{
+		const AActor* Attacker = FindTarget();
+		const FVector Away = Attacker ? (GetActorLocation() - Attacker->GetActorLocation()).GetSafeNormal2D() : -GetActorForwardVector();
+		JoltOffset = GetActorTransform().InverseTransformVectorNoScale(Away) * (bBody ? JoltOnHitCm : JoltOnGuardCm);
+		JoltTime = 0.f;
+		bJoltFlash = bBody;
+	}
+}
+
+float AGreyboxBoss::GetJoltDistance() const
+{
+	return TiltPivot->GetRelativeLocation().Size();
 }
 
 float AGreyboxBoss::RecoveryDuration() const
@@ -135,6 +160,7 @@ void AGreyboxBoss::HandleCombatReset()
 {
 	bPhaseTwo = false;
 	bCounterPending = false;
+	JoltTime = JoltSeconds;
 	SetActorTransform(SpawnTransform);
 	EnterIdle();
 	UpdatePose();
@@ -248,6 +274,7 @@ void AGreyboxBoss::BeginStrike(float Overshoot)
 void AGreyboxBoss::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	JoltTime += DeltaTime;
 
 	if (Combat->IsPostureBroken() || Combat->IsDead())
 	{
@@ -435,8 +462,11 @@ void AGreyboxBoss::UpdatePose()
 	const FGreyboxAttack* Attack = CurrentAttack();
 	if (BodyMaterial)
 	{
-		BodyMaterial->SetVectorParameterValue(TEXT("Color"), Combat->IsDead() ? DeadColor : Combat->IsPostureBroken() ? OpenColor : BodyColor);
+		const bool bStruck = bJoltFlash && JoltTime < JoltFlashSeconds;
+		BodyMaterial->SetVectorParameterValue(TEXT("Color"), Combat->IsDead() ? DeadColor : bStruck ? StruckColor : Combat->IsPostureBroken() ? OpenColor : BodyColor);
 	}
+	// Ease-out: thrown back at once, then settles.
+	TiltPivot->SetRelativeLocation(JoltOffset * FMath::Square(1.f - FMath::Min(JoltTime / JoltSeconds, 1.f)));
 	if (Combat->IsDead())
 	{
 		Pose.Roll = DeadRoll;

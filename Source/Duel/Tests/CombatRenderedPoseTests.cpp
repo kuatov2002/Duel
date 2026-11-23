@@ -7,6 +7,7 @@
 #include "Combat/ActionData.h"
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
+#include "Duel.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Game/DuelAnimInstance.h"
 #include "Game/DuelPlayerCharacter.h"
@@ -24,6 +25,8 @@ namespace
 	constexpr float FrameSeconds = 1.f / 120.f;
 	/** Blend-in, leg IK and compression leave a couple of centimetres; a missing montage leaves tens. */
 	constexpr float ToleranceCm = 6.f;
+	/** The active window is 67 ms; the visible swing may spill a frame or two around it, not more. */
+	constexpr float MaxSwingSeconds = 0.09f;
 
 	struct FRenderRig
 	{
@@ -85,11 +88,31 @@ bool FRenderedAttackPoseTest::RunTest(const FString& Parameters)
 		float WorstError = 0.f;
 		float FurthestFromIdle = 0.f;
 		int32 ActiveFrames = 0;
+		int32 StartupFrames = 0;
+		// How hard the swing reads: the distance the rendered tip covers inside the active window.
+		float ActivePath = 0.f;
+		float PeakSpeed = 0.f;
+		TArray<float> Speeds;
+		FVector LastTip = Rig.Rendered(Tip);
 		for (int32 Frame = 0; Frame < 120 && Rig.Combat->IsActionActive(); ++Frame)
 		{
 			Rig.World.Tick(FrameSeconds);
+			const FVector NowTip = Rig.Rendered(Tip);
+			const float Moved = FVector::Dist(LastTip, NowTip);
+			LastTip = NowTip;
+			Speeds.Add(Moved / FrameSeconds);
+			if (ActiveFrames == 0 && !Rig.Combat->StateTags.HasTagExact(DuelTags::Window_HitActive))
+			{
+				++StartupFrames;
+			}
 			if (Rig.Combat->StateTags.HasTagExact(DuelTags::Window_HitActive))
 			{
+				// The first active frame's movement happened mostly before the window opened.
+				if (ActiveFrames > 0)
+				{
+					ActivePath += Moved;
+					PeakSpeed = FMath::Max(PeakSpeed, Moved / FrameSeconds);
+				}
 				++ActiveFrames;
 				WorstError = FMath::Max(WorstError, Rig.ErrorAgainstClip(Tip));
 				FurthestFromIdle = FMath::Max(FurthestFromIdle, FVector::Dist(IdleTip, Rig.Rendered(Tip)));
@@ -98,6 +121,33 @@ bool FRenderedAttackPoseTest::RunTest(const FString& Parameters)
 
 		const FString Name = FString::Printf(TEXT("attack %d"), AttackNumber);
 		TestTrue(Name + TEXT(": the active window was reached"), ActiveFrames > 0);
+		const float ActiveSeconds = ActiveFrames * FrameSeconds;
+		const float MeanSpeed = ActiveFrames > 1 ? ActivePath / ((ActiveFrames - 1) * FrameSeconds) : 0.f;
+		// The whole swing as the eye sees it: the stretch around the fastest frame where the tip
+		// keeps at least a quarter of that speed. A swing that brakes halfway takes longer here.
+		int32 Fastest = 0;
+		for (int32 Index = 1; Index < Speeds.Num(); ++Index)
+		{
+			Fastest = Speeds[Index] > Speeds[Fastest] ? Index : Fastest;
+		}
+		int32 SwingFirst = Fastest;
+		int32 SwingLast = Fastest;
+		while (SwingFirst > 0 && Speeds[SwingFirst - 1] >= Speeds[Fastest] * 0.25f) { --SwingFirst; }
+		while (SwingLast < Speeds.Num() - 1 && Speeds[SwingLast + 1] >= Speeds[Fastest] * 0.25f) { ++SwingLast; }
+		float SwingPath = 0.f;
+		for (int32 Index = SwingFirst; Index <= SwingLast; ++Index)
+		{
+			SwingPath += Speeds[Index] * FrameSeconds;
+		}
+		const float SwingSeconds = (SwingLast - SwingFirst + 1) * FrameSeconds;
+		UE_LOG(LogDuel, Display, TEXT("BladeSpeed %s: startup %.3f s, active %.3f s, tip path in active %.0f cm, mean %.0f cm/s, peak %.0f cm/s; whole swing %.3f s (from %.3f s), %.0f cm, mean %.0f cm/s"),
+			*Name, StartupFrames * FrameSeconds, ActiveSeconds, ActivePath, MeanSpeed, PeakSpeed, SwingSeconds, SwingFirst * FrameSeconds, SwingPath, SwingPath / SwingSeconds);
+		// The arc must be over about when the active frames are. A swing that brakes at the
+		// strike and drifts through its second half reads as weak (PLAYTEST_REPORT, blade speed).
+		TestTrue(FString::Printf(TEXT("%s: the whole swing is one fast arc (%.3f s)"), *Name, SwingSeconds), SwingSeconds < MaxSwingSeconds);
+		// Section 2.2 timings survive whatever the play rates do: startup 11 frames, active 4 (at 60 fps).
+		TestEqual(Name + TEXT(": startup length"), StartupFrames * FrameSeconds, 11.f / 60.f, 0.02f);
+		TestEqual(Name + TEXT(": active length"), ActiveSeconds, 4.f / 60.f, 0.02f);
 		TestTrue(FString::Printf(TEXT("%s: rendered sword tip follows the clip in the active window (worst error %.1f cm)"), *Name, WorstError), WorstError >= 0.f && WorstError < ToleranceCm);
 		TestTrue(FString::Printf(TEXT("%s: the sword actually leaves its idle place (moved %.0f cm)"), *Name, FurthestFromIdle), FurthestFromIdle > 40.f);
 	}

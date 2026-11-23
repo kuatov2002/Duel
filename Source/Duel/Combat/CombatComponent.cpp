@@ -112,6 +112,12 @@ float UCombatComponent::GetNextPerfectWindow() const
 	return FMath::Max(D.MinPerfectWindow, D.PerfectWindow - GetNextSpamCount() * D.SpamPenaltyPerPress);
 }
 
+bool UCombatComponent::IsAirborne() const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	return Character && Character->GetCharacterMovement()->IsFalling();
+}
+
 UAnimInstance* UCombatComponent::GetAnimInstance() const
 {
 	const ACharacter* Character = Cast<ACharacter>(GetOwner());
@@ -159,7 +165,7 @@ void UCombatComponent::SetGuarding(bool bGuarding)
 void UCombatComponent::PressGuard()
 {
 	bGuardInputDown = true;
-	if (IsDead() || IsPostureBroken())
+	if (IsDead() || IsPostureBroken() || IsAirborne())
 	{
 		return;
 	}
@@ -255,7 +261,8 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	Result.PerfectWindowMs = Result.bHadPress ? UsedPerfectWindow * 1000.f : 0.f;
 
 	// A press after contact (SincePress < 0) defends nothing, even if it was in the same frame.
-	const bool bCanDefend = !bWasPostureBroken && SincePress >= 0.0 && IsAttackInGuardArc(Attack.Instigator.Get());
+	// Nothing defends in the air: a jump answers sweeps, not blades (DECISIONS, D16).
+	const bool bCanDefend = !bWasPostureBroken && !IsAirborne() && SincePress >= 0.0 && IsAttackInGuardArc(Attack.Instigator.Get());
 
 	if (StateTags.HasTagExact(DuelTags::State_Invulnerable))
 	{
@@ -376,10 +383,14 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	if (const FOutcomeFeedback* OutcomeFeedback = D.Feedback.Find(Result.Outcome))
 	{
 		// Where the weapons meet: a little in front of the defender, at chest height.
-		FVector Contact = GetOwner()->GetActorLocation();
-		if (Attacker)
+		FVector Contact = Attack.ContactPoint;
+		if (Contact.IsZero())
 		{
-			Contact += (Attacker->GetActorLocation() - Contact).GetSafeNormal2D() * 70.f;
+			Contact = GetOwner()->GetActorLocation();
+			if (Attacker)
+			{
+				Contact += (Attacker->GetActorLocation() - Contact).GetSafeNormal2D() * 70.f;
+			}
 		}
 		PlayFeedback(*OutcomeFeedback, AttackerCombat, Contact);
 	}
@@ -515,7 +526,14 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		return;
 	}
 
-	const bool bAttackBlocksRegen = !D.bRegenWhileAttacking && StateTags.HasTagExact(DuelTags::State_Attacking);
+	if (bGuardInputDown && !bGuardHeld && !CurrentAction && !IsAirborne())
+	{
+		// The button was held through a jump (or pressed in the air): the guard comes up on the
+		// ground, with no deflect window.
+		SetGuarding(true);
+	}
+
+	const bool bAttackBlocksRegen =!D.bRegenWhileAttacking && StateTags.HasTagExact(DuelTags::State_Attacking);
 	if (Posture > 0.f && !bAttackBlocksRegen && Now - LastPostureDamageGameTime >= D.PostureRegenDelay)
 	{
 		float Rate = D.PostureRegenPerSecond;
@@ -553,6 +571,12 @@ namespace
 bool UCombatComponent::CanStartNow(EActionInput Input) const
 {
 	if (IsDead() || IsPostureBroken())
+	{
+		return false;
+	}
+	// The air row of the cancel table: every "no". A jump cannot start in the air either, but
+	// that is the movement component's call (CanJump).
+	if (Input != EActionInput::Jump && IsAirborne())
 	{
 		return false;
 	}
@@ -635,6 +659,8 @@ bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
 				Anim->Montage_Stop(0.1f, Cancelled->Montage);
 			}
 		}
+		// The guard comes down for the jump and returns on landing if the button is still held.
+		SetGuarding(false);
 		Character->Jump();
 		return true;
 	}
@@ -713,12 +739,7 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 			{
 				MontageWindows.Add({ FGameplayTag(), Tracking->Rate, Event.GetTriggerTime(), Event.GetEndTriggerTime(), false });
 			}
-			else if (const UAN_SetMontagePlayRate* RateChange = Cast<UAN_SetMontagePlayRate>(Event.Notify))
-			{
-				MontageRateChanges.Add({ Event.GetTriggerTime(), RateChange->Rate });
-			}
 		}
-		MontageRateChanges.Sort([](const FMontageRateChange& A, const FMontageRateChange& B) { return A.Time < B.Time; });
 		// Blending out, not fully ended: the action is over when its last frame is reached, not a blend later.
 		FOnMontageBlendingOutStarted EndDelegate;
 		EndDelegate.BindUObject(this, &UCombatComponent::HandleMontageEnded);
@@ -759,12 +780,6 @@ void UCombatComponent::RefreshWindows()
 	// Opening a window can start the next action, which replaces everything read below.
 	const UActionData* Action = CurrentAction;
 	const float Position = Anim->Montage_GetPosition(Action->Montage);
-
-	while (MontageRateChanges.IsValidIndex(NextRateChange) && Position >= MontageRateChanges[NextRateChange].Time)
-	{
-		Anim->Montage_SetPlayRate(Action->Montage, MontageRateChanges[NextRateChange].Rate);
-		++NextRateChange;
-	}
 
 	if (Action->MontageEndTime > 0.f && Position >= Action->MontageEndTime)
 	{
@@ -820,8 +835,6 @@ void UCombatComponent::ClearActionState()
 	}
 	WindowCounts.Reset();
 	MontageWindows.Reset();
-	MontageRateChanges.Reset();
-	NextRateChange = 0;
 	CurrentAction = nullptr;
 	TrackingRate = 0.f;
 	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))

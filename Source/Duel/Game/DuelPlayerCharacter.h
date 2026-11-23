@@ -27,12 +27,13 @@ public:
 	UCombatComponent* GetCombat() const { return Combat; }
 	UWeaponTraceComponent* GetWeaponTrace() const { return WeaponTrace; }
 
+	virtual void Landed(const FHitResult& Hit) override;
+
 protected:
 	virtual void BeginPlay() override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
 	virtual void OnJumped_Implementation() override;
-	virtual void Landed(const FHitResult& Hit) override;
 
 private:
 	void Move(const FInputActionValue& Value);
@@ -54,4 +55,6 @@ private:
 	TObjectPtr<UCameraComponent> Camera;
 
 	FTransform SpawnTransform;
+	/** Game time until which the stick is ignored after touching down. */
+	double LandingLockUntil = 0.0;
 };

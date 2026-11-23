@@ -6,6 +6,8 @@
 #include "Combat/ActionData.h"
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
+#include "Combat/OutcomeFlash.h"
+#include "EngineUtils.h"
 #include "Components/BoxComponent.h"
 #include "Game/DuelPlayerCharacter.h"
 #include "Greybox/GreyboxBoss.h"
@@ -222,6 +224,135 @@ bool FWeaponTraceFloorTest::RunTest(const FString& Parameters)
 	{
 		TestOutcome(*this, TEXT("on its guard"), Outcomes[0], EHitOutcome::Guard);
 	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FStrikeOnCubeFeedbackTest, "Duel.Weapon.StrikeOnCubeIsFelt", MontageTestFlags)
+bool FStrikeOnCubeFeedbackTest::RunTest(const FString& Parameters)
+{
+	// Section 8: a light hit on the body stops both fighters for 50 ms, a hit on the block for 30 ms.
+	// The cube must visibly take the blow even under super armor.
+	for (const bool bOnGuard : { false, true })
+	{
+		const FString Name = bOnGuard ? TEXT("on guard") : TEXT("on body, super armor");
+		FCombatTestWorld World;
+		ADuelPlayerCharacter* Player = SpawnPlayer(World);
+		AGreyboxBoss* Boss = World.World->SpawnActor<AGreyboxBoss>(FVector(160.f, 0.f, -96.f), FRotator(0.f, 180.f, 0.f));
+		UCombatComponent* BossCombat = Boss->GetCombat();
+		if (!bOnGuard)
+		{
+			// What the cube is like in the middle of its own attack.
+			BossCombat->HoldGuard(false);
+			BossCombat->StateTags.AddTag(DuelTags::State_SuperArmor);
+		}
+		const EHitOutcome Expected = bOnGuard ? EHitOutcome::Guard : EHitOutcome::Hit;
+		const float ExpectedStop = bOnGuard ? 0.03f : 0.05f;
+		TestEqual(Name + TEXT(": hitstop in the cube's data"), BossCombat->GetData().Feedback[Expected].Hitstop, ExpectedStop);
+
+		TArray<EHitOutcome> Outcomes;
+		BossCombat->OnHitResolved.AddLambda([&Outcomes](const FHitResolution& Resolution) { Outcomes.Add(Resolution.Outcome); });
+		Player->GetCombat()->TryActivateOrBuffer(EActionInput::Attack);
+
+		const float Frame = 1.f / 240.f;
+		float Stopped = 0.f;
+		float BossStopped = 0.f;
+		float WorstJolt = 0.f;
+		bool bFlashAtBlade = false;
+		for (int32 Index = 0; Index < 120; ++Index)
+		{
+			World.Tick(Frame);
+			Stopped += Player->GetCombat()->IsInHitstop() ? Frame : 0.f;
+			BossStopped += BossCombat->IsInHitstop() ? Frame : 0.f;
+			WorstJolt = FMath::Max(WorstJolt, Boss->GetJoltDistance());
+			for (TActorIterator<AOutcomeFlash> It(World.World); It; ++It)
+			{
+				// At the height the blade crossed the cube, not at the cube's feet.
+				bFlashAtBlade |= It->GetActorLocation().Z > Boss->GetActorLocation().Z + 40.f;
+			}
+		}
+		if (TestEqual(Name + TEXT(": one blow landed"), Outcomes.Num(), 1))
+		{
+			TestOutcome(*this, *Name, Outcomes[0], Expected);
+		}
+		TestEqual(Name + TEXT(": the player's own strike stops the player"), Stopped, ExpectedStop, 0.01f);
+		TestEqual(Name + TEXT(": and the cube"), BossStopped, ExpectedStop, 0.01f);
+		TestTrue(FString::Printf(TEXT("%s: the cube is knocked back (%.0f cm)"), *Name, WorstJolt), WorstJolt > 5.f);
+		TestTrue(Name + TEXT(": the flash is where the blade touched"), bFlashAtBlade);
+		TestFalse(Name + TEXT(": the cube springs back"), Boss->GetJoltDistance() > 1.f);
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FNothingStartsInTheAirTest, "Duel.Combat.NothingStartsInTheAir", MontageTestFlags)
+bool FNothingStartsInTheAirTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = SpawnPlayer(World);
+	UCombatComponent* Combat = Player->GetCombat();
+	UCombatComponent* Enemy = World.SpawnFighter(FVector(110.f, 0.f, 0.f), 180.f);
+	FAttackData Blow;
+	Blow.Instigator = Enemy->GetOwner();
+
+	// The air row of the cancel table (DECISIONS, D16).
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	TestFalse(TEXT("no attack in the air"), Combat->TryActivateOrBuffer(EActionInput::Attack));
+	TestFalse(TEXT("no step in the air"), Combat->TryActivateOrBuffer(EActionInput::Dodge, FVector2D(0.f, 1.f)));
+	TestFalse(TEXT("no heal in the air"), Combat->TryActivateOrBuffer(EActionInput::Heal));
+	TestFalse(TEXT("nothing started"), Combat->IsActionActive());
+	TestEqual(TEXT("and nothing was queued for the landing"), Combat->GetNumBufferedInputs(), 0);
+
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	TestFalse(TEXT("no guard in the air"), Combat->IsGuardHeld());
+	TestOutcome(*this, TEXT("a press in the air deflects nothing"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Hit);
+
+	// Still holding the button on the ground: a plain guard, no deflect window from the press in the air.
+	Player->GetCharacterMovement()->DisableMovement();
+	World.Advance(0.6f);
+	TestTrue(TEXT("the held guard comes up on landing"), Combat->IsGuardHeld());
+	TestOutcome(*this, TEXT("and it is a guard, not a deflect"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Guard);
+	Combat->ReleaseInput(EActionInput::Guard);
+
+	// A guard raised on the ground does not carry into the air either.
+	Combat->TryActivateOrBuffer(EActionInput::Guard);
+	Player->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
+	TestOutcome(*this, TEXT("a press on the ground does not deflect in the air"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Hit);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FLandingStopsSlideTest, "Duel.Player.LandingStopsTheSlide", MontageTestFlags)
+bool FLandingStopsSlideTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = World.World->SpawnActor<ADuelPlayerCharacter>(FVector(0.f, 0.f, 150.f), FRotator::ZeroRotator);
+	AActor* Floor = World.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Floor);
+	Box->SetBoxExtent(FVector(5000.f, 5000.f, 50.f));
+	Box->SetCollisionProfileName(TEXT("BlockAll"));
+	Floor->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Floor->SetActorLocation(FVector(0.f, 0.f, -50.f));
+
+	// Falls from half a metre at full running speed, nothing held.
+	UCharacterMovementComponent* Movement = Player->GetCharacterMovement();
+	// No controller possesses the pawn in a test world; movement must be simulated anyway.
+	Movement->bRunPhysicsWithNoController = true;
+	Movement->SetMovementMode(MOVE_Falling);
+	Movement->Velocity = FVector(450.f, 0.f, 0.f);
+	float LandedX = 0.f;
+	for (int32 Frame = 0; Frame < 240 && Movement->IsFalling(); ++Frame)
+	{
+		World.Tick(1.f / 120.f);
+		LandedX = Player->GetActorLocation().X;
+	}
+	if (!TestTrue(TEXT("the player landed"), Movement->IsMovingOnGround()))
+	{
+		return false;
+	}
+	TestTrue(FString::Printf(TEXT("touchdown drops most of the speed (%.0f cm/s left)"), Movement->Velocity.Size2D()), Movement->Velocity.Size2D() < 150.f);
+	World.Advance(0.5f, 120.f);
+	const float Slide = Player->GetActorLocation().X - LandedX;
+	TestTrue(FString::Printf(TEXT("the slide after touchdown is short (%.0f cm)"), Slide), Slide < 15.f);
+	TestTrue(TEXT("and it ends"), Movement->Velocity.IsNearlyZero(1.f));
 	return true;
 }
 

@@ -270,6 +270,8 @@ bool UWeaponTraceComponent::TryHit(const FHitResult& Hit, double HitTime)
 	}
 	Attack.Instigator = GetOwner();
 	Attack.HitTime = HitTime;
+	// A sweep that starts inside the hurtbox has no impact point; the sphere's own place is close enough.
+	Attack.ContactPoint = Hit.bStartPenetrating ? Hit.TraceStart : Hit.ImpactPoint;
 	TargetCombat->ResolveIncomingHit(Attack);
 	return true;
 }

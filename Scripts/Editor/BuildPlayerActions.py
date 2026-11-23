@@ -13,12 +13,15 @@ e.g. REBUILD = {'Attack1'} or REBUILD = {'*'} for everything, in the namespace y
 The script prints what it kept and where that differs from the document's numbers.
 
 Every timing here is in REAL seconds, as the design document gives them. Clips are fitted to
-those timings, not the other way round:
-  - the clip's own strike moment is measured (the furthest forward reach of the sword tip)
-    and pinned to the middle of the active window;
-  - one play rate runs up to the strike, a second one from the strike to the end, switched by
-    an AN_SetMontagePlayRate notify;
-  - the long return to idle at the end of each clip is cut by the action's end time.
+those timings, not the other way round. An attack clip is cut into three pieces, each with its
+own play rate baked into the montage (UMontageRetime.SetPieces):
+  - wind-up: the clip up to where the blade starts to fly, fitted to the startup frames;
+  - swing: the whole fast part of the arc, measured from the speed of the sword tip, fitted to
+    the active frames, so the blade is at its fastest exactly while it can hit;
+  - recovery: a fixed length of clip after the swing, fitted to the recovery frames; the long
+    return to idle after that is left out.
+Montage time of an attack is therefore real time, and its windows sit at the document's numbers.
+Steps and reactions keep one play rate for the whole clip, set on the action.
 """
 import unreal
 
@@ -32,6 +35,8 @@ ANIMS = HERO + 'Animations/'
 OUT = '/Game/Duel/Actions'
 # Blend-out lasts this many real seconds whatever the play rate.
 BLEND_OUT = 0.1
+# Clip kept after the end of an action so the blend-out has something to play (real seconds).
+TAIL = BLEND_OUT + 0.02
 END = 99.0  # "until the end of the action"
 REBUILD = globals().get('REBUILD', set())
 report = []
@@ -53,6 +58,30 @@ def load_or_create(path, asset_class, factory):
         return eal.load_asset(path), False
     folder, name = path.rsplit('/', 1)
     return tools.create_asset(name, folder, asset_class, factory), True
+
+
+def measure_swing(sequence, search_from, search_to, share=0.25):
+    """Clip times (from, to) of the swing: the stretch around the fastest moment of the sword
+    tip, inside the search range, where the tip keeps at least `share` of that top speed."""
+    options = unreal.AnimPoseEvaluationOptions()
+    step = 1.0 / 120.0
+    count = int(sequence.get_play_length() / step)
+    points = []
+    for i in range(count + 1):
+        pose = ape.get_anim_pose_at_time(sequence, i * step, options)
+        tip = ape.get_bone_pose(pose, 'sword_top', unreal.AnimPoseSpaces.WORLD).translation
+        root = ape.get_bone_pose(pose, 'root', unreal.AnimPoseSpaces.WORLD).translation
+        points.append(tip - root)
+    # speeds[i] belongs to the interval from sample i to sample i + 1
+    speeds = [(points[i + 1] - points[i]).length() / step for i in range(count)]
+    lo, hi = int(search_from / step), min(int(search_to / step), count - 1)
+    peak = max(range(lo, hi + 1), key=lambda i: speeds[i])
+    first = last = peak
+    while first > 0 and speeds[first - 1] >= speeds[peak] * share:
+        first -= 1
+    while last < count - 1 and speeds[last + 1] >= speeds[peak] * share:
+        last += 1
+    return first * step, (last + 1) * step
 
 
 def measure_strike(sequence, search_from, search_to):
@@ -116,8 +145,10 @@ def existing_windows(montage):
     return found
 
 
-def make_montage(name, sequence, timing, windows):
-    """windows: (notify class, start s, end s, cancel tag or None), in real seconds."""
+def make_montage(name, sequence, timing, windows, pieces=None):
+    """windows: (notify class, start s, end s, cancel tag or None), in real seconds.
+    pieces: (real s, clip s) knots for a clip that is retimed piece by piece; the timing passed
+    with them maps real time to itself."""
     factory = unreal.AnimMontageFactory()
     factory.set_editor_property('source_animation', sequence)
     factory.set_editor_property('target_skeleton', sequence.get_editor_property('skeleton'))
@@ -130,6 +161,8 @@ def make_montage(name, sequence, timing, windows):
             blend = montage.get_editor_property(prop)
             blend.set_editor_property('blend_time', seconds)
             montage.set_editor_property(prop, blend)
+        if pieces:
+            unreal.MontageRetime.set_pieces(montage, sequence, [unreal.Vector2D(real, clip) for real, clip in pieces])
 
     present = existing_windows(montage)
     tracks = [str(t) for t in al.get_animation_notify_track_names(montage)]
@@ -157,10 +190,6 @@ def make_montage(name, sequence, timing, windows):
         state = al.add_animation_notify_state_event(montage, track('%s_%d' % (key.replace(':', '_'), ordinal)), clip_from, clip_to - clip_from, notify_class)
         if cancel:
             state.set_editor_property('cancel_into', tag('Window.Cancel.' + cancel))
-
-    if abs(timing.rate_after - timing.rate_before) > 0.001 and 'AN_SetMontagePlayRate' not in present:
-        notify = al.add_animation_notify_event(montage, track('Rate'), timing.clip_strike, unreal.AN_SetMontagePlayRate)
-        notify.set_editor_property('rate', timing.rate_after)
 
     eal.save_asset(montage.get_path_name())
     return montage
@@ -223,7 +252,7 @@ ATTACK_WINDOWS = [
     (unreal.ANS_BufferOpen, STARTUP, END, None),
     (unreal.ANS_ComboWindow, HIT_END + 0.08, END, None),
 ]
-# (clip, where to look for the strike, clip seconds kept after the strike as recovery, lunge in cm).
+# (clip, where to look for the swing, clip seconds kept after the swing as recovery, lunge in cm).
 # The clips have no root motion, so the step into the target is added in code during the startup.
 # The third slash is wide and reaches about 50 cm less than the first two: it lunges further,
 # so that a combo started at the edge of range does not whiff on its last hit.
@@ -242,28 +271,42 @@ STEP_WINDOWS = [
     (unreal.ANS_CancelWindow, 0.30, END, 'Attack'),
     (unreal.ANS_CancelWindow, 0.35, END, 'Dodge'),
 ]
-# Greystone has no dodge. The first 0.9 s of his directional jog starts stand in for the four steps.
-STEP_CLIPS = [('Fwd', 'Jog_Fwd_Start'), ('Bwd', 'Jog_Bwd_Start'), ('Left', 'Jog_Left_Start'), ('Right', 'Jog_Right_Start')]
-STEP_CLIP_SECONDS = 0.9
+# Greystone has no dodge. Twinblast's four evades, retargeted onto him by RetargetEvades.py, are
+# the steps. Without them (the Twinblast pack is not installed) the first 0.9 s of Greystone's
+# directional jog starts stand in.
+RETARGETED = '/Game/Duel/Retargeted/'
+STEP_CLIPS = [('Fwd', 'Evade_Fwd', 'Jog_Fwd_Start'), ('Bwd', 'Evade_Bwd', 'Jog_Bwd_Start'), ('Left', 'Evade_Left', 'Jog_Left_Start'), ('Right', 'Evade_Right', 'Jog_Right_Start')]
+STEP_FALLBACK_SECONDS = 0.9
 
 
 actions = []
 for number, (clip, search, recovery_clip, lunge_cm) in enumerate(ATTACK_CLIPS, start=1):
     name = 'Attack%d' % number
     sequence = eal.load_asset(ANIMS + clip)
-    clip_strike = measure_strike(sequence, search[0], search[1])
-    timing = Timing(TOTAL, 0.0, clip_strike + recovery_clip, clip_strike, STRIKE)
-    montage = make_montage(name, sequence, timing, ATTACK_WINDOWS)
+    swing_from, swing_to = measure_swing(sequence, search[0], search[1])
+    pieces = [(0.0, 0.0), (STARTUP, swing_from), (HIT_END, swing_to), (TOTAL, swing_to + recovery_clip),
+              # The action ends at TOTAL; the montage needs clip left to play while it blends out.
+              (TOTAL + TAIL, swing_to + recovery_clip + TAIL)]
+    timing = Timing(TOTAL, 0.0, TOTAL)  # the rates are in the montage: its time is real time
+    montage = make_montage(name, sequence, timing, ATTACK_WINDOWS, pieces)
     actions.append(make_action(name, montage, timing, 'State.Attacking', damage=20.0, travel_cm=lunge_cm, travel_seconds=STARTUP))
-    report.append('%s: clip strike at %.3f s, rates %.2f then %.2f' % (name, clip_strike, timing.rate_before, timing.rate_after))
+    report.append('%s: swing in clip %.3f..%.3f s, rates %.2f wind-up, %.2f swing, %.2f recovery' % (
+        name, swing_from, swing_to, swing_from / STARTUP, (swing_to - swing_from) / ACTIVE, recovery_clip / (TOTAL - HIT_END)))
 actions[0].set_editor_property('combo_next', actions[1])
 actions[1].set_editor_property('combo_next', actions[2])
 
 steps = []
-for suffix, clip in STEP_CLIPS:
+for suffix, evade, fallback in STEP_CLIPS:
     name = 'Step' + suffix
-    timing = Timing(STEP_SECONDS, 0.0, STEP_CLIP_SECONDS)
-    montage = make_montage(name, eal.load_asset(ANIMS + clip), timing, STEP_WINDOWS)
+    if eal.does_asset_exist(RETARGETED + evade):
+        sequence = eal.load_asset(RETARGETED + evade)
+        # The whole clip, less what is left to play under the blend-out once the step is over.
+        timing = Timing(STEP_SECONDS, 0.0, sequence.get_play_length() * STEP_SECONDS / (STEP_SECONDS + TAIL))
+    else:
+        sequence = eal.load_asset(ANIMS + fallback)
+        timing = Timing(STEP_SECONDS, 0.0, STEP_FALLBACK_SECONDS)
+        report.append('%s: no retargeted evade, using %s' % (name, fallback))
+    montage = make_montage(name, sequence, timing, STEP_WINDOWS)
     steps.append(make_action(name, montage, timing, 'State.Dodging', travel_cm=STEP_CM, travel_seconds=STEP_SECONDS, travel_along_input=True))
 steps[0].set_editor_property('directional_variants', steps)
 
@@ -358,6 +401,18 @@ for asset_path in ('/Game/Duel/Data/DA_Player', '/Game/Duel/Data/DA_Boss'):
 
 # A hit on the boss's body costs it 2 posture (section 3).
 boss = eal.load_asset('/Game/Duel/Data/DA_Boss')
+# Section 8, as the player's blade lands on the boss: 50 ms and a faint shake on the body,
+# 30 ms on the block. Sparks on the block too: most of the player's blows land there, and a
+# blow with nothing at the point of contact reads as a miss.
+boss_feedback = boss.get_editor_property('feedback')
+for outcome, hitstop, shake, particles in ((OUTCOME.HIT, 0.05, 0.15, None), (OUTCOME.GUARD, 0.03, 0.0, FX + 'P_Greystone_Primary_Sparks')):
+    entry = boss_feedback[outcome]
+    entry.set_editor_property('hitstop', hitstop)
+    entry.set_editor_property('shake_scale', shake)
+    if particles and eal.does_asset_exist(particles):
+        entry.set_editor_property('particles', eal.load_asset(particles))
+    boss_feedback[outcome] = entry
+boss.set_editor_property('feedback', boss_feedback)
 boss.set_editor_property('posture_on_hit', 2.0)
 # A light attack on the boss's block costs it 4 posture and no health (section 3).
 boss.set_editor_property('posture_on_guard', 4.0)
@@ -374,6 +429,7 @@ if eal.does_asset_exist(ring):
     broken = boss.get_editor_property('posture_break_feedback')
     broken.set_editor_property('sound', eal.load_asset(ring))
     boss.set_editor_property('posture_break_feedback', broken)
-eal.save_asset('/Game/Duel/Data/DA_Boss')
+# Forced: after the save in the feedback loop above, a commandlet run did not see the asset as dirty again.
+eal.save_asset('/Game/Duel/Data/DA_Boss', False)
 
 result = '\n'.join(report)

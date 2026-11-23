@@ -12,8 +12,3 @@ FGameplayTag UANS_ComboWindow::GetWindowTag() const { return DuelTags::Window_Co
 FGameplayTag UANS_IFrames::GetWindowTag() const { return DuelTags::State_Invulnerable; }
 FGameplayTag UANS_SuperArmor::GetWindowTag() const { return DuelTags::State_SuperArmor; }
 FGameplayTag UANS_DeflectWindow::GetWindowTag() const { return DuelTags::Window_Deflect; }
-
-FString UAN_SetMontagePlayRate::GetNotifyName_Implementation() const
-{
-	return FString::Printf(TEXT("Play rate %.2f"), Rate);
-}

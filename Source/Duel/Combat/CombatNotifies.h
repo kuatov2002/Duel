@@ -104,20 +104,3 @@ class DUEL_API UANS_HitWindow : public UAnimNotifyState
 {
 	GENERATED_BODY()
 };
-
-/**
- * Changes the play rate of the montage it sits on. This is how a clip is retimed to the design:
- * one rate up to the strike, another for the recovery, without touching the animation itself.
- * Applied by UCombatComponent::RefreshWindows, so it does not show in the animation editor preview.
- */
-UCLASS(meta = (DisplayName = "Set Montage Play Rate"))
-class DUEL_API UAN_SetMontagePlayRate : public UAnimNotify
-{
-	GENERATED_BODY()
-
-public:
-	UPROPERTY(EditAnywhere, Category = "Combat", meta = (ClampMin = 0.05))
-	float Rate = 1.f;
-
-	virtual FString GetNotifyName_Implementation() const override;
-};

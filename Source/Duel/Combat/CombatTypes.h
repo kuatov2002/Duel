@@ -69,6 +69,9 @@ struct FAttackData
 	 * so the outcome does not depend on where the frame boundary fell. Negative = now.
 	 */
 	double HitTime = -1.0;
+
+	/** World point where the weapon touched the hurtbox, for the flash and sparks. Zero = not known. */
+	FVector ContactPoint = FVector::ZeroVector;
 };
 
 USTRUCT(BlueprintType)

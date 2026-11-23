@@ -68,6 +68,8 @@ public:
 	virtual void Tick(float DeltaTime) override;
 
 	UCombatComponent* GetCombat() const { return Combat; }
+	/** How far the visual cube is knocked off its place right now, in cm. */
+	float GetJoltDistance() const;
 	EGreyboxPhase GetPhase() const { return Phase; }
 
 	/** Seconds until the next strike of the current attack lands, or negative when none is coming. */
@@ -192,6 +194,11 @@ private:
 	bool bCounterPending = false;
 	bool bPhaseTwo = false;
 	float ExtraRecovery = 0.f;
+
+	/** Knock-back of the visual cube after a blow, in the cube's own frame, and seconds since that blow. */
+	FVector JoltOffset = FVector::ZeroVector;
+	float JoltTime = 1.e9f;
+	bool bJoltFlash = false;
 
 	UPROPERTY()
 	TObjectPtr<UMaterialInstanceDynamic> BodyMaterial;

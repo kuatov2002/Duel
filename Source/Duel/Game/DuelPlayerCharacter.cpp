@@ -28,6 +28,11 @@ namespace
 {
 	// Section 7: the camera looks down so the player sits in the lower third.
 	constexpr float DefaultCameraPitch = -20.f;
+	// Landing: the body arrives with its air speed while the landing clip plants both feet.
+	// Most of the speed is dropped at touchdown and the stick is ignored for a moment, so the
+	// feet do not slide under a planted pose.
+	constexpr float LandingSpeedKept = 0.25f;
+	constexpr float LandingLockSeconds = 0.2f;
 }
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
@@ -41,6 +46,9 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	GetCharacterMovement()->MaxWalkSpeed = 450.f;
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
+	// Braking has its own friction so stops can be tuned without touching how turns grip.
+	GetCharacterMovement()->bUseSeparateBrakingFriction = true;
+	GetCharacterMovement()->BrakingFriction = 10.f;
 
 	// Standard mannequin placement inside the capsule.
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));
@@ -105,6 +113,8 @@ void ADuelPlayerCharacter::Landed(const FHitResult& Hit)
 {
 	Super::Landed(Hit);
 	Combat->PlayReaction(Combat->GetData().JumpLandMontage);
+	GetCharacterMovement()->Velocity *= FVector(LandingSpeedKept, LandingSpeedKept, 1.f);
+	LandingLockUntil = GetWorld()->GetTimeSeconds() + LandingLockSeconds;
 }
 
 void ADuelPlayerCharacter::HandleCombatReset()
@@ -181,6 +191,16 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 	{
 		// Attacks and steps move by root motion only: exact distance, predictable spacing.
 		return;
+	}
+	if (GetWorld()->GetTimeSeconds() < LandingLockUntil)
+	{
+		return;
+	}
+	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+	{
+		// Walking away cuts the rest of the landing clip short: it is a full-body pose and
+		// would slide. Does nothing when the clip is not playing.
+		Anim->Montage_Stop(0.2f, Combat->GetData().JumpLandMontage);
 	}
 	const FRotator YawRotation(0.f, GetControlRotation().Yaw, 0.f);
 	AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X), Axis.Y);

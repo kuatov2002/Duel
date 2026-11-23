@@ -22,7 +22,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Action")
 	TObjectPtr<UAnimMontage> Montage;
 
-	/** Play rate at the start. AN_SetMontagePlayRate notifies on the montage may change it later. */
+	/** Play rate of the whole montage. Attacks leave it at 1: their rates are baked into the montage piece by piece (UMontageRetime). */
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0.05))
 	float PlayRate = 1.f;
 
