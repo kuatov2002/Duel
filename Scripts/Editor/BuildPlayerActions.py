@@ -270,6 +270,48 @@ steps[0].set_editor_property('directional_variants', steps)
 for action in actions + steps:
     eal.save_asset(action.get_path_name())
 
+# ----- Reactions to being hit, section 4. These are actions: they lock input.
+# Flinch 0.35 s; guard and dodge may cancel it after 0.25 s (cancel table, section 6).
+FLINCH_SECONDS = 0.35
+FLINCH_WINDOWS = [
+    (unreal.ANS_CancelWindow, 0.25, END, 'Guard'),
+    (unreal.ANS_CancelWindow, 0.25, END, 'Dodge'),
+]
+# Order matters: hit from the front, back, left, right.
+FLINCH_CLIPS = [('Front', 'HitReact_Front'), ('Back', 'HitReact_Back'), ('Left', 'HitReact_Left'), ('Right', 'HitReact_Right')]
+flinches = []
+for suffix, clip in FLINCH_CLIPS:
+    timing = Timing(FLINCH_SECONDS, 0.0, 0.5)
+    montage = make_montage('Flinch' + suffix, eal.load_asset(ANIMS + clip), timing, FLINCH_WINDOWS)
+    flinches.append(make_action('Flinch' + suffix, montage, timing, 'State.Flinching'))
+flinches[0].set_editor_property('directional_variants', flinches)
+
+# Knockdown 1.2 s with i-frames while getting up. Greystone has no knockdown: his stun stands in.
+KNOCKDOWN_SECONDS = 1.2
+knockdown_timing = Timing(KNOCKDOWN_SECONDS, 0.0, 1.6)
+knockdown_montage = make_montage('Knockdown', eal.load_asset(ANIMS + 'Stun_Start'), knockdown_timing, [(unreal.ANS_IFrames, 0.8, END, None)])
+knockdown = make_action('Knockdown', knockdown_montage, knockdown_timing, 'State.Flinching')
+
+# ----- Deathblow, section 2.8. No finisher in the pack: his overhead slash, slowed, stands in.
+# The whole action is invulnerable (its state tag), and it has no cancel windows: input is locked.
+deathblow_sequence = eal.load_asset(ANIMS + 'Attack_PrimaryB')
+deathblow_strike = measure_strike(deathblow_sequence, 0.25, 0.60)
+deathblow_timing = Timing(1.0, 0.0, deathblow_strike + 0.45, deathblow_strike, 0.5)
+deathblow = make_action('Deathblow', plain_montage('Deathblow', 'Attack_PrimaryB'), deathblow_timing, 'State.Invulnerable')
+
+for action in flinches + [knockdown, deathblow]:
+    eal.save_asset(action.get_path_name())
+
+# ----- Boss posture regeneration by health, section 3: 1.0 above 75%, 0.6 down to 50%, 0.3 below.
+CURVE = '/Game/Duel/Data/C_BossPostureRegen'
+curve, curve_created = load_or_create(CURVE, unreal.CurveFloat, unreal.CurveFloatFactory())
+if curve_created or '*' in REBUILD:
+    rich = curve.get_editor_property('float_curve')
+    for key_time, key_value in ((0.0, 0.3), (0.5, 0.3), (0.501, 0.6), (0.75, 0.6), (0.751, 1.0), (1.0, 1.0)):
+        rich.add_key(key_time, key_value)
+    curve.set_editor_property('float_curve', rich)
+    eal.save_asset(CURVE)
+
 # ----- Player data: body, weapon sockets, reactions, feedback from the installed packs.
 player = eal.load_asset('/Game/Duel/Data/DA_Player')
 player.set_editor_property('body_mesh', eal.load_asset(HERO + 'Meshes/Greystone'))
@@ -281,7 +323,11 @@ player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], un
 # No guard stance in the pack: his one-frame targeting pose is held instead.
 player.set_editor_property('guard_montage', plain_montage('GuardPose', 'RMB_Targeting'))
 player.set_editor_property('deflect_montage', plain_montage('DeflectReact', 'Deflect_InPlace'))
-player.set_editor_property('hit_react_montage', plain_montage('HitReact', 'HitReact_Front'))
+player.set_editor_property('hit_react_montage', None)  # replaced by the flinch action
+player.set_editor_property('posture_break_montage', plain_montage('GuardBreak', 'Stun_Start'))
+player.set_editor_property('flinch_action', flinches[0])
+player.set_editor_property('knockdown_action', knockdown)
+player.set_editor_property('deathblow_action', deathblow)
 
 SWORD = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
 FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'
@@ -309,6 +355,21 @@ for asset_path in ('/Game/Duel/Data/DA_Player', '/Game/Duel/Data/DA_Boss'):
 # A hit on the boss's body costs it 2 posture (section 3).
 boss = eal.load_asset('/Game/Duel/Data/DA_Boss')
 boss.set_editor_property('posture_on_hit', 2.0)
+# A light attack on the boss's block costs it 4 posture and no health (section 3).
+boss.set_editor_property('posture_on_guard', 4.0)
+boss.set_editor_property('posture_on_guard_heavy', 4.0)
+# Two lives are the two phases; only a deathblow takes one (sections 2.8 and 9.5).
+boss.set_editor_property('lives', 2)
+boss.set_editor_property('dies_only_by_deathblow', True)
+# Turn taking: after three hits in a row the boss deflects the next and answers (section 4).
+boss.set_editor_property('auto_deflect_after_hits', 3)
+boss.set_editor_property('regen_by_health_fraction', eal.load_asset(CURVE))
+# The open boss "rings": this is the only cue for the deathblow, there is no prompt on screen.
+ring = '/Game/RealisticSwordSoundEffects/Cues/Sword_Unsheathe/Sword_Unsheathe_1_Cue'
+if eal.does_asset_exist(ring):
+    broken = boss.get_editor_property('posture_break_feedback')
+    broken.set_editor_property('sound', eal.load_asset(ring))
+    boss.set_editor_property('posture_break_feedback', broken)
 eal.save_asset('/Game/Duel/Data/DA_Boss')
 
 result = '\n'.join(report)

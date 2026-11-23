@@ -7,6 +7,7 @@
 
 class UBoxComponent;
 class UCombatComponent;
+class UMaterialInstanceDynamic;
 class UStaticMeshComponent;
 
 UENUM()
@@ -95,6 +96,17 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
 	float IdleTimeMax = 1.5f;
 
+	/** Pause between attacks after the first deathblow (section 9.4, phase 2 aggression). */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float PhaseTwoIdleTimeMin = 0.3f;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float PhaseTwoIdleTimeMax = 1.0f;
+
+	/** Extra recovery when the last strike of an attack is perfectly deflected: the boss's only stagger from defence. */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float DeflectStaggerTime = 0.6f;
+
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0.01, Units = "s"))
 	float ActiveTime = 0.1f;
 
@@ -141,6 +153,9 @@ private:
 	void TrackTarget(float DeltaTime);
 	void UpdatePose();
 	void HandleCombatReset();
+	void HandleLifeLost();
+	void HandleHitTaken(const FHitResolution& Resolution);
+	float RecoveryDuration() const;
 	AActor* FindTarget() const;
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
@@ -173,6 +188,13 @@ private:
 	FRandomStream Random;
 	bool bTargetWasBroken = false;
 	bool bPunishPending = false;
+	/** Set when the boss deflected by the turn-taking rule: it answers with an attack at once. */
+	bool bCounterPending = false;
+	bool bPhaseTwo = false;
+	float ExtraRecovery = 0.f;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInstanceDynamic> BodyMaterial;
 
 	/** One swing, one hit per target. */
 	TSet<TWeakObjectPtr<AActor>> HitThisSwing;

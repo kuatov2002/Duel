@@ -26,4 +26,11 @@ UCombatantData::UCombatantData()
 	PostureBreakFeedback.ShakeScale = 1.5f;
 	PostureBreakFeedback.FlashColor = FLinearColor::White;
 	PostureBreakFeedback.FlashSize = 130.f;
+
+	// Section 8: the biggest moment gets the longest stop.
+	DeathblowFeedback.Hitstop = 0.15f;
+	DeathblowFeedback.ShakeScale = 2.f;
+	DeathblowFeedback.FlashColor = FLinearColor::White;
+	// Bigger than any other flash, but small enough that both fighters stay visible through it.
+	DeathblowFeedback.FlashSize = 110.f;
 }

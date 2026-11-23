@@ -9,10 +9,12 @@ namespace DuelTags
 	UE_DEFINE_GAMEPLAY_TAG(State_Dead, "State.Dead");
 	UE_DEFINE_GAMEPLAY_TAG(State_Dodging, "State.Dodging");
 	UE_DEFINE_GAMEPLAY_TAG(State_SuperArmor, "State.SuperArmor");
+	UE_DEFINE_GAMEPLAY_TAG(State_Flinching, "State.Flinching");
 
 	UE_DEFINE_GAMEPLAY_TAG(Window_BufferOpen, "Input.BufferOpen");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Combo, "Window.Combo");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Deflect, "Window.Deflect");
+	UE_DEFINE_GAMEPLAY_TAG(Window_HitActive, "Window.HitActive");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Cancel_Attack, "Window.Cancel.Attack");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Cancel_Guard, "Window.Cancel.Guard");
 	UE_DEFINE_GAMEPLAY_TAG(Window_Cancel_Dodge, "Window.Cancel.Dodge");

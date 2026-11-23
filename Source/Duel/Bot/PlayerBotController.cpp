@@ -23,15 +23,18 @@ namespace
 	constexpr float TapHoldTime = 0.1f;
 	/** The bot walks in until it is this close, well inside the greybox strike range. */
 	constexpr float EngageDistance = 200.f;
+	/** Attack presses are sent while the boss is this close, one tap per interval. */
+	constexpr float AttackDistance = 240.f;
+	constexpr float AttackTapInterval = 0.2f;
 
 	const FBotProfile* FindProfile(const FString& Name)
 	{
 		static const FBotProfile Profiles[] =
 		{
-			// Name, Style, ReactionTime, MotorNoise, IntervalNoise, AimLead
-			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f },
+			// Name, Style, ReactionTime, MotorNoise, IntervalNoise, AimLead, bAttacks
+			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f, true },
 			// Starting guess; to be replaced by the values Scripts/AnalyzeOffsets.py prints for a human session.
-			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f },
+			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f, true },
 			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f },
 			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f },
 		};
@@ -88,6 +91,22 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 	for (TActorIterator<AGreyboxBoss> It(GetWorld()); It; ++It)
 	{
 		It->GetCombat()->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumBossBreaks; });
+		It->GetCombat()->OnLifeLost.AddWeakLambda(this, [this]()
+		{
+			if (FirstPhaseSeconds < 0.0)
+			{
+				FirstPhaseSeconds = GetWorld()->GetTimeSeconds() - FightStartTime;
+			}
+		});
+		It->GetCombat()->OnDied.AddWeakLambda(this, [this]()
+		{
+			++NumBossKills;
+			if (FirstKillSeconds < 0.0)
+			{
+				FirstKillSeconds = GetWorld()->GetTimeSeconds() - FightStartTime;
+			}
+		});
+		It->GetCombat()->OnReset.AddWeakLambda(this, [this]() { FightStartTime = GetWorld()->GetTimeSeconds(); });
 	}
 }
 
@@ -159,6 +178,15 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 			Inject(Input->GuardAction, FVector2D(1.f, 0.f));
 		}
 
+		// Its turn: the boss is recovering or open. One tap per interval; the game's own buffer
+		// and combo window turn the taps into a combo, and a tap next to an open boss into a deathblow.
+		const bool bBossOpen = Boss->GetCombat()->IsPostureBroken() || Boss->GetPhase() == EGreyboxPhase::Recovery;
+		if (Profile.bAttacks && bBossOpen && !Boss->GetCombat()->IsDead() && ToBoss.Size2D() < AttackDistance
+			&& FMath::Fmod(Now, static_cast<double>(AttackTapInterval)) < AttackTapInterval * 0.3)
+		{
+			Inject(Input->AttackAction, FVector2D(1.f, 0.f));
+		}
+
 		if (RunSeconds > 0.f && Now >= RunSeconds)
 		{
 			RunSeconds = 0.f;
@@ -222,12 +250,12 @@ void APlayerBotController::WriteSummary()
 	FString Summary;
 	if (!FPaths::FileExists(SummaryPath))
 	{
-		Summary = TEXT("profile,seconds,perfect,late,guard,hit,damage_taken,deaths,guard_breaks,boss_breaks,mean_offset_ms\n");
+		Summary = TEXT("profile,seconds,perfect,late,guard,hit,damage_taken,deaths,guard_breaks,boss_breaks,boss_kills,first_phase_s,first_kill_s,mean_offset_ms\n");
 	}
-	Summary += FString::Printf(TEXT("%s,%.0f,%d,%d,%d,%d,%.0f,%d,%d,%d,%.1f\n"), *Profile.Name.ToString(), GetWorld()->GetTimeSeconds(),
+	Summary += FString::Printf(TEXT("%s,%.0f,%d,%d,%d,%d,%.0f,%d,%d,%d,%d,%.0f,%.0f,%.1f\n"), *Profile.Name.ToString(), GetWorld()->GetTimeSeconds(),
 		OutcomeCounts[static_cast<int32>(EHitOutcome::PerfectDeflect)], OutcomeCounts[static_cast<int32>(EHitOutcome::LateDeflect)],
 		OutcomeCounts[static_cast<int32>(EHitOutcome::Guard)], OutcomeCounts[static_cast<int32>(EHitOutcome::Hit)],
-		DamageTaken, NumDeaths, NumGuardBreaks, NumBossBreaks, NumOffsets > 0 ? SumOffsetMs / NumOffsets : 0.0);
+		DamageTaken, NumDeaths, NumGuardBreaks, NumBossBreaks, NumBossKills, FirstPhaseSeconds, FirstKillSeconds, NumOffsets > 0 ? SumOffsetMs / NumOffsets : 0.0);
 	FFileHelper::SaveStringToFile(Summary, *SummaryPath, FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
 
 	// One summary per run.

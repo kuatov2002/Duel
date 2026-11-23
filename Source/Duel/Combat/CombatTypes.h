@@ -103,6 +103,10 @@ struct FHitResolution
 	UPROPERTY(BlueprintReadOnly, Category = "Combat")
 	bool bKilled = false;
 
+	/** The defender deflected by rule, not by timing: it had taken its limit of hits in a row. */
+	UPROPERTY(BlueprintReadOnly, Category = "Combat")
+	bool bAutoDeflected = false;
+
 	double HitTime = 0.0;
 };
 

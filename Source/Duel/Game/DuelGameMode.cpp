@@ -38,7 +38,7 @@ void ADuelGameMode::RegisterPlayer(UCombatComponent* PlayerCombat)
 	LoggedCombat = PlayerCombat;
 	PlayerCombat->OnHitResolved.AddWeakLambda(this, [this](const FHitResolution& Resolution) { LogExchange(TEXT("hit"), Resolution); });
 	PlayerCombat->OnExchangeAmended.AddWeakLambda(this, [this](const FHitResolution& Resolution) { LogExchange(TEXT("late_press"), Resolution); });
-	PlayerCombat->OnDied.AddUObject(this, &ADuelGameMode::NotifyPlayerDied);
+	PlayerCombat->OnDied.AddUObject(this, &ADuelGameMode::NotifyFightOver);
 }
 
 void ADuelGameMode::LogExchange(const TCHAR* Event, const FHitResolution& Resolution)
@@ -65,7 +65,7 @@ void ADuelGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void ADuelGameMode::NotifyPlayerDied()
+void ADuelGameMode::NotifyFightOver()
 {
 	// Also a save point: a crash later in the session loses nothing recorded so far.
 	WriteExchangeLog();

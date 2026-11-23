@@ -58,6 +58,70 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TObjectPtr<UAnimMontage> HitReactMontage;
 
+	/** Played when this fighter's posture breaks. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> PostureBreakMontage;
+
+	// --- Reactions to being hit (section 4). Unlike the montages above these are actions: they lock input. ---
+
+	/** Light reaction. May carry four directional variants: hit from the front, back, left, right. */
+	UPROPERTY(EditAnywhere, Category = "Reactions")
+	TObjectPtr<UActionData> FlinchAction;
+
+	/** Reaction to a heavy hit. */
+	UPROPERTY(EditAnywhere, Category = "Reactions")
+	TObjectPtr<UActionData> KnockdownAction;
+
+	/** Hits of at least this much damage knock down instead of flinching. */
+	UPROPERTY(EditAnywhere, Category = "Reactions", meta = (ClampMin = 0))
+	float KnockdownDamage = 30.f;
+
+	/**
+	 * After this many hits taken in a row the fighter deflects the next one by rule and gets its
+	 * turn back (section 4, "turn taking"). 0 = never.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Reactions", meta = (ClampMin = 0))
+	int32 AutoDeflectAfterHits = 0;
+
+	/** Hits further apart than this are not "in a row". */
+	UPROPERTY(EditAnywhere, Category = "Reactions", meta = (ClampMin = 0, Units = "s"))
+	float HitStreakResetSeconds = 2.f;
+
+	// --- Lives and the deathblow (sections 2.8 and 9.5) ---
+
+	/** Each life is a full health bar; a deathblow takes one. The boss has two: its two phases. */
+	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 1))
+	int32 Lives = 1;
+
+	/**
+	 * True: this fighter cannot be killed by damage. A broken posture or an empty health bar
+	 * leaves it open for PostureBreakDuration, and only a deathblow in that time takes a life.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Deathblow")
+	bool bDiesOnlyByDeathblow = false;
+
+	/** What this fighter plays when it delivers a deathblow. Invulnerable for the whole action. */
+	UPROPERTY(EditAnywhere, Category = "Deathblow")
+	TObjectPtr<UActionData> DeathblowAction;
+
+	/** How close and how squarely this fighter must face an open enemy to deathblow it. */
+	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 0, Units = "cm"))
+	float DeathblowRange = 300.f;
+
+	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 0, ClampMax = 360, Units = "deg"))
+	float DeathblowArcDegrees = 90.f;
+
+	/** Feedback when this fighter receives a deathblow. */
+	UPROPERTY(EditAnywhere, Category = "Deathblow")
+	FOutcomeFeedback DeathblowFeedback;
+
+	/** Global slow motion on a deathblow: factor and real-time length. The one place global dilation is right. */
+	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 0.05, ClampMax = 1))
+	float DeathblowSlowMotion = 0.3f;
+
+	UPROPERTY(EditAnywhere, Category = "Deathblow", meta = (ClampMin = 0, Units = "s"))
+	float DeathblowSlowMotionSeconds = 0.4f;
+
 	// --- Actions (sections 2 and 6) ---
 
 	/** The action each input starts from a neutral state. Combos continue through UActionData::ComboNext. */

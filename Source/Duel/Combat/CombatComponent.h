@@ -41,6 +41,12 @@ public:
 	void PressGuard();
 	void ReleaseGuard();
 
+	/**
+	 * Raises or lowers a plain guard with no deflect window. For AI: a boss that guards while it
+	 * waits turns the player's free hits into posture damage on its block (section 3).
+	 */
+	void HoldGuard(bool bHold);
+
 	// --- Actions (section 6). Every player request enters through TryActivateOrBuffer. ---
 
 	/**
@@ -99,6 +105,14 @@ public:
 	/** Freezes the owner for a real-time duration without touching global time dilation. */
 	void ApplyHitstop(float Seconds);
 
+	/** An open enemy this fighter is close enough to and facing: the target of a deathblow, or null. */
+	UCombatComponent* FindDeathblowTarget() const;
+
+	/** Takes one life. Called on the victim by the fighter delivering the deathblow. */
+	void ReceiveDeathblow(UCombatComponent* By);
+
+	int32 GetLivesLeft() const { return LivesLeft; }
+
 	/** Full reset used by the restart loop instead of reloading the level. */
 	void ResetCombatState();
 
@@ -129,6 +143,8 @@ public:
 	FOnCombatEvent OnPostureBroken;
 	FOnCombatEvent OnDied;
 	FOnCombatEvent OnReset;
+	/** A deathblow took a life and another one is left: the next phase begins. */
+	FOnCombatEvent OnLifeLost;
 
 protected:
 	virtual void BeginPlay() override;
@@ -166,6 +182,10 @@ private:
 	void DrainBuffer();
 	void ClearActionState();
 	void HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted);
+	/** The directional variant of an action for a direction (x right, y forward), or the action itself. */
+	const UActionData* PickVariant(const UActionData* Action, const FVector2D& Direction) const;
+	/** Flinch or knockdown after a hit that landed, unless something protects the fighter from it. */
+	void StartHitReaction(const FAttackData& Attack);
 	class UAnimInstance* GetAnimInstance() const;
 	/** Plays a pose or reaction that is not an action. Skipped while an action is running. */
 	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
@@ -193,6 +213,12 @@ private:
 
 	float Health = 0.f;
 	float Posture = 0.f;
+	int32 LivesLeft = 1;
+
+	int32 HitsTakenInARow = 0;
+	double LastHitTakenGameTime = -1.e9;
+	/** Real time at which the deathblow slow motion this component started must end. 0 = none. */
+	double SlowMotionEndRealTime = 0.0;
 
 	/** The button itself. Survives stagger, death and reset: the player may hold it through them. */
 	bool bGuardInputDown = false;

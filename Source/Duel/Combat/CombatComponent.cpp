@@ -17,6 +17,8 @@
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
 #include "GameFramework/PlayerController.h"
+#include "GameFramework/WorldSettings.h"
+#include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 
 namespace
@@ -68,6 +70,14 @@ void UCombatComponent::ResetCombatState()
 	}
 	InputBuffer.Reset();
 	WindowCounts.Reset();
+	LivesLeft = GetData().Lives;
+	HitsTakenInARow = 0;
+	LastHitTakenGameTime = -1.e9;
+	if (SlowMotionEndRealTime > 0.0)
+	{
+		SlowMotionEndRealTime = 0.0;
+		GetWorld()->GetWorldSettings()->SetTimeDilation(1.f);
+	}
 
 	Health = GetData().MaxHealth;
 	Posture = 0.f;
@@ -184,6 +194,12 @@ void UCombatComponent::PressGuard()
 	}
 }
 
+void UCombatComponent::HoldGuard(bool bHold)
+{
+	bGuardInputDown = bHold;
+	SetGuarding(bHold && !IsDead() && !IsPostureBroken());
+}
+
 void UCombatComponent::ReleaseGuard()
 {
 	bGuardInputDown = false;
@@ -258,6 +274,27 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		Result.Outcome = EHitOutcome::Hit;
 	}
 
+	// Turn taking (section 4): a fighter that has been hit enough times in a row deflects the
+	// next hit by rule. It stops the boss from being stun-locked and hands the turn back.
+	if (Result.HitTime - LastHitTakenGameTime > D.HitStreakResetSeconds)
+	{
+		HitsTakenInARow = 0;
+	}
+	if (Result.Outcome == EHitOutcome::Hit && !bWasPostureBroken && D.AutoDeflectAfterHits > 0 && HitsTakenInARow >= D.AutoDeflectAfterHits)
+	{
+		Result.Outcome = EHitOutcome::PerfectDeflect;
+		Result.bAutoDeflected = true;
+	}
+	if (Result.Outcome == EHitOutcome::Hit)
+	{
+		++HitsTakenInARow;
+		LastHitTakenGameTime = Result.HitTime;
+	}
+	else if (Result.Outcome != EHitOutcome::Avoided)
+	{
+		HitsTakenInARow = 0;
+	}
+
 	AActor* Attacker = Attack.Instigator.Get();
 	UCombatComponent* AttackerCombat = Attacker ? Attacker->FindComponentByClass<UCombatComponent>() : nullptr;
 
@@ -300,10 +337,6 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	{
 		PlayReaction(D.DeflectMontage);
 	}
-	else if (Result.Outcome == EHitOutcome::Hit)
-	{
-		PlayReaction(D.HitReactMontage);
-	}
 
 	if (DuelDebug::GodMode())
 	{
@@ -317,7 +350,16 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	if (Result.DamageDealt > 0.f)
 	{
 		Health = FMath::Max(0.f, Health - Result.DamageDealt);
-		if (IsDead())
+		if (IsDead() && D.bDiesOnlyByDeathblow)
+		{
+			// An empty health bar opens this fighter for a deathblow instead of killing it (section 2.8).
+			Health = 1.f;
+			if (!IsPostureBroken())
+			{
+				BreakPosture();
+			}
+		}
+		else if (IsDead())
 		{
 			Result.bKilled = true;
 			SetGuarding(false);
@@ -325,6 +367,11 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		}
 	}
 	Result.bPostureBroken = !bWasPostureBroken && IsPostureBroken();
+
+	if (Result.Outcome == EHitOutcome::Hit && !Result.bKilled && !IsPostureBroken())
+	{
+		StartHitReaction(Attack);
+	}
 
 	if (const FOutcomeFeedback* OutcomeFeedback = D.Feedback.Find(Result.Outcome))
 	{
@@ -368,7 +415,19 @@ void UCombatComponent::AddPosture(float Amount, bool bCanBreak)
 
 void UCombatComponent::BreakPosture()
 {
+	if (CurrentAction)
+	{
+		// Whatever the fighter was doing ends here.
+		const UActionData* Interrupted = CurrentAction;
+		ClearActionState();
+		if (UAnimInstance* Anim = GetAnimInstance())
+		{
+			Anim->Montage_Stop(0.1f, Interrupted->Montage);
+		}
+	}
+	InputBuffer.Reset();
 	SetGuarding(false);
+	PlayReaction(GetData().PostureBreakMontage);
 	StateTags.AddTag(DuelTags::State_PostureBroken);
 	PostureBrokenUntilGameTime = GameTime() + GetData().PostureBreakDuration;
 	PlayFeedback(GetData().PostureBreakFeedback, nullptr, GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 60.f));
@@ -419,6 +478,12 @@ void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatCom
 void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
+
+	if (SlowMotionEndRealTime > 0.0 && RealTime() >= SlowMotionEndRealTime)
+	{
+		SlowMotionEndRealTime = 0.0;
+		GetWorld()->GetWorldSettings()->SetTimeDilation(1.f);
+	}
 
 	RefreshWindows();
 
@@ -574,6 +639,20 @@ bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
 		return true;
 	}
 
+	if (Input == EActionInput::Attack)
+	{
+		if (UCombatComponent* Victim = FindDeathblowTarget())
+		{
+			// No prompt on screen: the same attack button, pressed next to an open enemy.
+			if (const UActionData* Deathblow = GetData().DeathblowAction)
+			{
+				StartAction(Deathblow, Direction);
+			}
+			Victim->ReceiveDeathblow(this);
+			return true;
+		}
+	}
+
 	const UActionData* Next = nullptr;
 	if (Input == EActionInput::Attack && CurrentAction && StateTags.HasTagExact(DuelTags::Window_Combo))
 	{
@@ -588,24 +667,8 @@ bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
 	{
 		return false;
 	}
-	if (Next->DirectionalVariants.Num() == 4)
-	{
-		// Same rule StartAction uses for the direction itself: the stick now, if it is tilted.
-		const FVector2D Chosen = MoveIntent.Size() > GetData().DodgeRedirectThreshold ? MoveIntent : Direction;
-		int32 Variant = 0; // forward, also for a neutral stick
-		if (FMath::Abs(Chosen.X) > FMath::Abs(Chosen.Y))
-		{
-			Variant = Chosen.X < 0.f ? 2 : 3;
-		}
-		else if (Chosen.Y < 0.f)
-		{
-			Variant = 1;
-		}
-		if (Next->DirectionalVariants[Variant])
-		{
-			Next = Next->DirectionalVariants[Variant];
-		}
-	}
+	// Same rule StartAction uses for the direction itself: the stick now, if it is tilted.
+	Next = PickVariant(Next, MoveIntent.Size() > GetData().DodgeRedirectThreshold ? MoveIntent : Direction);
 	StartAction(Next, Direction);
 	return true;
 }
@@ -641,6 +704,10 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 			if (const UANS_CombatWindow* Window = Cast<UANS_CombatWindow>(Event.NotifyStateClass))
 			{
 				MontageWindows.Add({ Window->GetWindowTag(), 0.f, Event.GetTriggerTime(), Event.GetEndTriggerTime(), false });
+			}
+			else if (Cast<UANS_HitWindow>(Event.NotifyStateClass))
+			{
+				MontageWindows.Add({ DuelTags::Window_HitActive, 0.f, Event.GetTriggerTime(), Event.GetEndTriggerTime(), false });
 			}
 			else if (const UANS_Tracking* Tracking = Cast<UANS_Tracking>(Event.NotifyStateClass))
 			{
@@ -820,5 +887,117 @@ void UCombatComponent::DrainBuffer()
 			Execute(Entry.Input, Entry.Direction);
 			return;
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reactions, lives and the deathblow (sections 2.8 and 4)
+// ---------------------------------------------------------------------------------------------
+
+const UActionData* UCombatComponent::PickVariant(const UActionData* Action, const FVector2D& Direction) const
+{
+	if (!Action || Action->DirectionalVariants.Num() != 4)
+	{
+		return Action;
+	}
+	int32 Variant = 0; // forward, also for no direction at all
+	if (FMath::Abs(Direction.X) > FMath::Abs(Direction.Y))
+	{
+		Variant = Direction.X < 0.f ? 2 : 3;
+	}
+	else if (Direction.Y < 0.f)
+	{
+		Variant = 1;
+	}
+	return Action->DirectionalVariants[Variant] ? Action->DirectionalVariants[Variant].Get() : Action;
+}
+
+void UCombatComponent::StartHitReaction(const FAttackData& Attack)
+{
+	if (StateTags.HasTagExact(DuelTags::State_SuperArmor))
+	{
+		return;
+	}
+	const APawn* OwnerPawn = Cast<APawn>(GetOwner());
+	const bool bIsPlayer = OwnerPawn && Cast<APlayerController>(OwnerPawn->GetController());
+	if (bIsPlayer && StateTags.HasTagExact(DuelTags::Window_HitActive))
+	{
+		// Both struck on the same frames: both take the damage, but the player is not staggered.
+		// Fairness over symmetry (section 4).
+		return;
+	}
+
+	const UCombatantData& D = GetData();
+	const UActionData* Reaction = (Attack.Damage >= D.KnockdownDamage && D.KnockdownAction) ? D.KnockdownAction.Get() : D.FlinchAction.Get();
+	if (!Reaction)
+	{
+		PlayReaction(D.HitReactMontage);
+		return;
+	}
+
+	// Which way the hit came from, in the fighter's own frame: x right, y forward.
+	FVector2D From(0.f, 1.f);
+	if (const AActor* Attacker = Attack.Instigator.Get())
+	{
+		const FVector Local = GetOwner()->GetActorTransform().InverseTransformVectorNoScale(Attacker->GetActorLocation() - GetOwner()->GetActorLocation());
+		From = FVector2D(Local.Y, Local.X);
+	}
+	InputBuffer.Reset();
+	StartAction(PickVariant(Reaction, From), From);
+}
+
+UCombatComponent* UCombatComponent::FindDeathblowTarget() const
+{
+	if (IsDead() || IsPostureBroken())
+	{
+		return nullptr;
+	}
+	const UCombatantData& D = GetData();
+	const FVector Origin = GetOwner()->GetActorLocation();
+	const FVector Forward = GetOwner()->GetActorForwardVector().GetSafeNormal2D();
+	const float CosHalfArc = FMath::Cos(FMath::DegreesToRadians(D.DeathblowArcDegrees * 0.5f));
+
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		UCombatComponent* Other = *It != GetOwner() ? It->FindComponentByClass<UCombatComponent>() : nullptr;
+		if (!Other || !Other->IsPostureBroken() || Other->IsDead() || !Other->GetData().bDiesOnlyByDeathblow)
+		{
+			continue;
+		}
+		const FVector ToOther = It->GetActorLocation() - Origin;
+		if (ToOther.SizeSquared2D() <= FMath::Square(D.DeathblowRange) && FVector::DotProduct(Forward, ToOther.GetSafeNormal2D()) >= CosHalfArc)
+		{
+			return Other;
+		}
+	}
+	return nullptr;
+}
+
+void UCombatComponent::ReceiveDeathblow(UCombatComponent* By)
+{
+	const UCombatantData& D = GetData();
+	--LivesLeft;
+	StateTags.RemoveTag(DuelTags::State_PostureBroken);
+	Posture = 0.f;
+	HitsTakenInARow = 0;
+
+	PlayFeedback(D.DeathblowFeedback, By, GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 80.f));
+	if (D.DeathblowSlowMotionSeconds > 0.f)
+	{
+		GetWorld()->GetWorldSettings()->SetTimeDilation(D.DeathblowSlowMotion);
+		SlowMotionEndRealTime = RealTime() + D.DeathblowSlowMotionSeconds;
+	}
+
+	if (LivesLeft > 0)
+	{
+		Health = D.MaxHealth;
+		LastPostureDamageGameTime = GameTime();
+		OnLifeLost.Broadcast();
+	}
+	else
+	{
+		Health = 0.f;
+		StateTags.AddTag(DuelTags::State_Dead);
+		OnDied.Broadcast();
 	}
 }

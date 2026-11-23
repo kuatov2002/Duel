@@ -211,11 +211,17 @@ bool FWeaponTraceFloorTest::RunTest(const FString& Parameters)
 	Floor->SetActorLocation(FVector(0.f, 0.f, FloorZ - 50.f));
 
 	AGreyboxBoss* Boss = World.World->SpawnActor<AGreyboxBoss>(FVector(160.f, 0.f, FloorZ), FRotator(0.f, 180.f, 0.f));
-	const float HealthBefore = Boss->GetCombat()->GetHealth();
+	TArray<EHitOutcome> Outcomes;
+	Boss->GetCombat()->OnHitResolved.AddLambda([&Outcomes](const FHitResolution& Resolution) { Outcomes.Add(Resolution.Outcome); });
 
 	Player->GetCombat()->TryActivateOrBuffer(EActionInput::Attack);
 	World.Advance(0.5f);
-	TestEqual(TEXT("the cube standing on the floor takes the hit"), Boss->GetCombat()->GetHealth(), HealthBefore - 20.f);
+	// The cube guards while it waits, so the blade lands on its block: what matters here is
+	// that it lands at all.
+	if (TestEqual(TEXT("the blade reaches the cube standing on the floor"), Outcomes.Num(), 1))
+	{
+		TestOutcome(*this, TEXT("on its guard"), Outcomes[0], EHitOutcome::Guard);
+	}
 	return true;
 }
 

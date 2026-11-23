@@ -4,6 +4,7 @@
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
 #include "Combat/WeaponTraceComponent.h"
+#include "Game/DuelGameMode.h"
 #include "Game/DuelSettings.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -18,6 +19,12 @@
 namespace
 {
 	constexpr float BrokenRoll = 80.f; // toppled sideways while posture is broken
+	constexpr float DeadRoll = 90.f;
+
+	const FLinearColor BodyColor(0.75f, 0.2f, 0.15f);
+	// No prompt on screen for the deathblow: the open boss itself glows (section 2.8).
+	const FLinearColor OpenColor(6.f, 4.5f, 1.f);
+	const FLinearColor DeadColor(0.08f, 0.08f, 0.08f);
 
 	/** Pose of strike number Index; odd strikes of an alternating attack are mirrored. */
 	FRotator SidedPose(const FGreyboxAttack& Attack, const FRotator& Pose, int32 Index)
@@ -85,7 +92,7 @@ void AGreyboxBoss::BeginPlay()
 	}
 	Super::BeginPlay();
 
-	Mesh->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.75f, 0.2f, 0.15f));
+	BodyMaterial = Mesh->CreateAndSetMaterialInstanceDynamic(0);
 
 	int32 Seed = RandomSeed;
 	FParse::Value(FCommandLine::Get(), TEXT("BotSeed="), Seed);
@@ -93,11 +100,41 @@ void AGreyboxBoss::BeginPlay()
 
 	SpawnTransform = GetActorTransform();
 	Combat->OnReset.AddUObject(this, &AGreyboxBoss::HandleCombatReset);
+	Combat->OnLifeLost.AddUObject(this, &AGreyboxBoss::HandleLifeLost);
+	Combat->OnHitResolved.AddUObject(this, &AGreyboxBoss::HandleHitTaken);
+	Combat->OnDied.AddWeakLambda(this, [this]()
+	{
+		if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
+		{
+			GameMode->NotifyFightOver();
+		}
+	});
 	EnterIdle();
+	UpdatePose();
+}
+
+void AGreyboxBoss::HandleLifeLost()
+{
+	// Phase 2: the same attacks with shorter pauses. No new mechanics (section 9.5).
+	bPhaseTwo = true;
+	EnterIdle();
+}
+
+void AGreyboxBoss::HandleHitTaken(const FHitResolution& Resolution)
+{
+	bCounterPending |= Resolution.bAutoDeflected;
+}
+
+float AGreyboxBoss::RecoveryDuration() const
+{
+	const FGreyboxAttack* Attack = CurrentAttack();
+	return (Attack ? Attack->Recovery : 0.f) + ExtraRecovery;
 }
 
 void AGreyboxBoss::HandleCombatReset()
 {
+	bPhaseTwo = false;
+	bCounterPending = false;
 	SetActorTransform(SpawnTransform);
 	EnterIdle();
 	UpdatePose();
@@ -130,9 +167,16 @@ void AGreyboxBoss::EnterIdle()
 	PhaseTime = 0.f;
 	AttackIndex = INDEX_NONE;
 	NextStrike = 0;
-	IdleTime = FMath::Max(0.01f, Random.FRandRange(IdleTimeMin, FMath::Max(IdleTimeMin, IdleTimeMax)));
+	const float Min = bPhaseTwo ? PhaseTwoIdleTimeMin : IdleTimeMin;
+	const float Max = bPhaseTwo ? PhaseTwoIdleTimeMax : IdleTimeMax;
+	IdleTime = FMath::Max(0.01f, Random.FRandRange(Min, FMath::Max(Min, Max)));
+	ExtraRecovery = 0.f;
 	// Posture regenerates only between attacks (section 3).
 	Combat->StateTags.RemoveTag(DuelTags::State_Attacking);
+	Combat->StateTags.RemoveTag(DuelTags::State_SuperArmor);
+	// Between attacks the boss guards. Its body is open only while it recovers from an attack
+	// and while it attacks, when a hit trades through its super armor.
+	Combat->HoldGuard(true);
 }
 
 int32 AGreyboxBoss::PickAttack()
@@ -186,7 +230,10 @@ void AGreyboxBoss::BeginAttack()
 	Phase = EGreyboxPhase::Attacking;
 	NextStrike = 0;
 	++AttackSerial;
+	Combat->HoldGuard(false);
 	Combat->StateTags.AddTag(DuelTags::State_Attacking);
+	// The player's light hits never interrupt an attack (section 4).
+	Combat->StateTags.AddTag(DuelTags::State_SuperArmor);
 }
 
 void AGreyboxBoss::BeginStrike(float Overshoot)
@@ -220,6 +267,14 @@ void AGreyboxBoss::Tick(float DeltaTime)
 	const bool bTargetBroken = TargetCombat && TargetCombat->IsPostureBroken();
 	bPunishPending = bTargetBroken && (bPunishPending || !bTargetWasBroken);
 	bTargetWasBroken = bTargetBroken;
+	// Turn taking: after deflecting by rule the boss answers at once.
+	if (bCounterPending && Phase != EGreyboxPhase::Attacking)
+	{
+		bCounterPending = false;
+		EnterIdle();
+		IdleTime = 0.05f;
+	}
+
 	// The break usually lands on an active frame; the punish starts as soon as that attack is over.
 	if (bPunishPending && Phase != EGreyboxPhase::Attacking)
 	{
@@ -265,7 +320,7 @@ void AGreyboxBoss::Tick(float DeltaTime)
 		}
 		else
 		{
-			const float Recovery = CurrentAttack()->Recovery;
+			const float Recovery = RecoveryDuration();
 			if (PhaseTime < Recovery)
 			{
 				break;
@@ -339,7 +394,12 @@ void AGreyboxBoss::StrikeTargetsInRange(double HitTime)
 		Hit.AttackId = Attack->Id;
 		Hit.Instigator = this;
 		Hit.HitTime = HitTime;
-		Other->ResolveIncomingHit(Hit);
+		const FHitResolution Resolution = Other->ResolveIncomingHit(Hit);
+		if (Resolution.Outcome == EHitOutcome::PerfectDeflect && NextStrike == Attack->StrikeTimes.Num())
+		{
+			// A perfect deflect of the closing strike knocks the boss off balance for a moment.
+			ExtraRecovery = DeflectStaggerTime;
+		}
 	}
 }
 
@@ -373,14 +433,22 @@ void AGreyboxBoss::UpdatePose()
 {
 	FRotator Pose = FRotator::ZeroRotator;
 	const FGreyboxAttack* Attack = CurrentAttack();
-	if (Combat->IsPostureBroken())
+	if (BodyMaterial)
+	{
+		BodyMaterial->SetVectorParameterValue(TEXT("Color"), Combat->IsDead() ? DeadColor : Combat->IsPostureBroken() ? OpenColor : BodyColor);
+	}
+	if (Combat->IsDead())
+	{
+		Pose.Roll = DeadRoll;
+	}
+	else if (Combat->IsPostureBroken())
 	{
 		Pose.Roll = BrokenRoll;
 	}
 	else if (Attack && Phase == EGreyboxPhase::Recovery)
 	{
 		const FRotator LastStrike = SidedPose(*Attack, Attack->StrikePose, Attack->StrikeTimes.Num() - 1);
-		Pose = FMath::Lerp(LastStrike, FRotator::ZeroRotator, Attack->Recovery > 0.f ? PhaseTime / Attack->Recovery : 1.f);
+		Pose = FMath::Lerp(LastStrike, FRotator::ZeroRotator, RecoveryDuration() > 0.f ? PhaseTime / RecoveryDuration() : 1.f);
 	}
 	else if (Attack && Phase == EGreyboxPhase::Attacking)
 	{

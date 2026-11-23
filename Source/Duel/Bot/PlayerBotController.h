@@ -29,6 +29,8 @@ struct FBotProfile
 	float IntervalNoise = 0.f;
 	/** How long before contact the bot means to press. */
 	float AimLead = 0.075f;
+	/** Attacks while the boss recovers and delivers deathblows. Without it a bot can only survive. */
+	bool bAttacks = false;
 };
 
 /**
@@ -88,6 +90,11 @@ private:
 	int32 NumDeaths = 0;
 	int32 NumGuardBreaks = 0;
 	int32 NumBossBreaks = 0;
+	int32 NumBossKills = 0;
+	/** Game time of the first deathblow and of the first kill in this run; negative until they happen. */
+	double FirstPhaseSeconds = -1.0;
+	double FirstKillSeconds = -1.0;
+	double FightStartTime = 0.0;
 	float DamageTaken = 0.f;
 	double SumOffsetMs = 0.0;
 	int32 NumOffsets = 0;

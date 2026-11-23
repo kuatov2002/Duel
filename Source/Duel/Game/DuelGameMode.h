@@ -21,7 +21,8 @@ public:
 	/** Called by the player pawn: starts logging its exchanges and watches for its death. */
 	void RegisterPlayer(UCombatComponent* PlayerCombat);
 
-	void NotifyPlayerDied();
+	/** Either fighter died: the fight restarts after RestartDelay. */
+	void NotifyFightOver();
 
 	/** Resets every fighter in the world to its spawn state. */
 	void RestartFight();
