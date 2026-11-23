@@ -315,7 +315,11 @@ if curve_created or '*' in REBUILD:
 # ----- Player data: body, weapon sockets, reactions, feedback from the installed packs.
 player = eal.load_asset('/Game/Duel/Data/DA_Player')
 player.set_editor_property('body_mesh', eal.load_asset(HERO + 'Meshes/Greystone'))
-player.set_editor_property('anim_class', unreal.load_object(None, HERO + 'Greystone_AnimBlueprint.Greystone_AnimBlueprint_C'))
+# The Anim Blueprint is ours (Scripts/Editor/BuildAnimBlueprint.py sets it); the pack's own one has no
+# full-body montage slot, which made every action invisible.
+# Jump: take-off and landing are montages, the time in the air is a pose in the Anim Blueprint.
+player.set_editor_property('jump_start_montage', plain_montage('JumpStart', 'Jump_Start'))
+player.set_editor_property('jump_land_montage', plain_montage('JumpLand', 'Jump_Recovery'))
 player.set_editor_property('weapon_base_socket', 'WeaponBase')
 player.set_editor_property('weapon_mid_socket', 'WeaponMid')
 player.set_editor_property('weapon_tip_socket', 'WeaponTip')

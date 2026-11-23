@@ -93,6 +93,22 @@ bool UWeaponTraceComponent::EvaluateSocket(const UAnimSequence& Sequence, const 
 	return true;
 }
 
+bool UWeaponTraceComponent::EvaluateSocketFromMontage(const UAnimMontage* Montage, float MontageTime, FName SocketOrBone, FVector& OutPoint) const
+{
+	if (!Mesh || !Montage || Montage->SlotAnimTracks.Num() == 0)
+	{
+		return false;
+	}
+	const FAnimSegment* Segment = Montage->SlotAnimTracks[0].AnimTrack.GetSegmentAtTime(MontageTime);
+	const UAnimSequence* Sequence = Segment ? Cast<UAnimSequence>(Segment->GetAnimReference()) : nullptr;
+	if (!Sequence || !Sequence->GetSkeleton())
+	{
+		return false;
+	}
+	const FAnimExtractContext Context(static_cast<double>(Segment->ConvertTrackPosToAnimPos(MontageTime)));
+	return EvaluateSocket(*Sequence, Context, SocketOrBone, OutPoint);
+}
+
 bool UWeaponTraceComponent::EvaluateBlade(const UAnimMontage* Montage, float MontageTime, FVector OutPoints[3]) const
 {
 	if (Montage->SlotAnimTracks.Num() == 0)

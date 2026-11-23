@@ -58,6 +58,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TObjectPtr<UAnimMontage> HitReactMontage;
 
+	/** Take-off and landing of a jump. The time in the air is a looping pose in the Anim Blueprint. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> JumpStartMontage;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> JumpLandMontage;
+
 	/** Played when this fighter's posture breaks. */
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TObjectPtr<UAnimMontage> PostureBreakMontage;

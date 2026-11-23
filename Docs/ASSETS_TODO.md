@@ -33,7 +33,7 @@
 
 ## AnimBP
 
-Используется штатный `Greystone_AnimBlueprint`. Он рассчитан на своего персонажа Paragon; как он ведёт себя на нашем `ADuelPlayerCharacter`, см. `PROGRESS.md`, раздел долгов. Свой AnimBP со стрейфом в лок-оне запланирован на этап 4.
+Свой `ABP_Duelist`, см. `PROGRESS.md`. Штатный `Greystone_AnimBlueprint` не используется.
 
 ## Кандидаты на будущее с Fab (не установлены)
 
@@ -44,3 +44,12 @@
 | RamsterZ Free Anims Volume 1 | https://www.fab.com/listings/9319491d-0e91-422c-9b67-ad4bf6c01a02 | Fab Standard | возможные шаги и реакции, состав не проверен |
 | Free Animations Pack (SoerGame) | https://www.fab.com/listings/9e93d929-36e8-45f9-b925-325db1b9385d | Fab Standard | состав не проверен |
 | 100 RPG Fantasy SFX Pack | https://www.fab.com/listings/f5d46546-03be-4b15-886d-d5c847b935c5 | CC-BY, нужна атрибуция | удар по телу, сигнал опасной атаки |
+
+## Поиск 2026-11-23: шаг и блок
+Бесплатных клипов шага-уклонения в 4 стороны и стойки блока с мечом на Fab не найдено (запросы dodge, evade, block, parry, melee, sword, combat по типу animation).
+
+| Что | Ссылка | Почему не установлено |
+|---|---|---|
+| Free Animation Pack (Gamma Studio) | https://www.fab.com/listings/8de31c5d-93bc-4bd4-9606-ca789ce91b99 | ходьба вперёд, назад, влево, вправо без оружия на скелете Manny; нужен ретаргетинг, руки без меча. Кандидат, если понадобится ходьба |
+| Dynamic Falling & Rolling Animation Pack | https://www.fab.com/listings/68aca290-3b17-4acc-93f7-719d980f17f9 | перекаты, а не шаг; бесплатна только лицензия Personal |
+| Free Animation Set (Raul Jaramillo) | https://www.fab.com/listings/f036035a-9edf-407a-99d3-4ef97924ddac | 3 клипа dash на месте, состав не уточнён; продавец запрещает использование для обучения ИИ, как и у METALLIC, жду решения |

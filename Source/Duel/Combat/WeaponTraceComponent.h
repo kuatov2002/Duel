@@ -58,6 +58,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Weapon", meta = (ClampMin = 0.001, Units = "s"))
 	float SampleInterval = 0.004f;
 
+	/**
+	 * Where a socket or bone is in component space at a montage time, read from the clip and not
+	 * from the rendered mesh. Tests compare this against the rendered socket: if they disagree,
+	 * the montage is playing but the Anim Blueprint is not showing it.
+	 */
+	bool EvaluateSocketFromMontage(const UAnimMontage* Montage, float MontageTime, FName SocketOrBone, FVector& OutPoint) const;
+
 	/** Grid points swept so far in the current action. For tests and the debug view. */
 	int32 GetNumSamplesTraced() const { return NumSamplesTraced; }
 

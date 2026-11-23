@@ -4,6 +4,7 @@
 #include "Game/DuelDebugHUD.h"
 #include "Game/DuelPlayerCharacter.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "TimerManager.h"
@@ -25,13 +26,19 @@ void ADuelGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 	Super::InitGame(MapName, Options, ErrorMessage);
 }
 
+namespace
+{
+	TAutoConsoleVariable<FString> CVarTelemetryLabel(TEXT("telemetry.Label"), TEXT("Human"),
+		TEXT("Prefix of the exchange log for sessions without a bot. Automated checks set it to something else so their runs are not mistaken for a person's."), ECVF_Default);
+}
+
 void ADuelGameMode::RegisterPlayer(UCombatComponent* PlayerCombat)
 {
 	// Bot runs overwrite one file per profile; every human session keeps its own file.
 	FBotProfile Bot;
 	const FString Name = APlayerBotController::GetRequestedProfile(Bot)
 		? Bot.Name.ToString()
-		: FString::Printf(TEXT("Human_%s"), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
+		: FString::Printf(TEXT("%s_%s"), *CVarTelemetryLabel.GetValueOnGameThread(), *FDateTime::Now().ToString(TEXT("%Y%m%d_%H%M%S")));
 	ExchangeLogPath = FPaths::ProjectSavedDir() / TEXT("Telemetry") / FString::Printf(TEXT("%s_exchanges.csv"), *Name);
 	ExchangeLog = TEXT("time,event,attack,outcome,had_press,offset_ms,perfect_window_ms,damage,player_hp,player_posture\n");
 

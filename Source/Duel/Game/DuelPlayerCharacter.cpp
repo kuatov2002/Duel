@@ -95,6 +95,18 @@ void ADuelPlayerCharacter::BeginPlay()
 	}
 }
 
+void ADuelPlayerCharacter::OnJumped_Implementation()
+{
+	Super::OnJumped_Implementation();
+	Combat->PlayReaction(Combat->GetData().JumpStartMontage);
+}
+
+void ADuelPlayerCharacter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	Combat->PlayReaction(Combat->GetData().JumpLandMontage);
+}
+
 void ADuelPlayerCharacter::HandleCombatReset()
 {
 	TeleportTo(SpawnTransform.GetLocation(), SpawnTransform.Rotator());

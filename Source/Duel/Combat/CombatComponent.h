@@ -113,6 +113,9 @@ public:
 
 	int32 GetLivesLeft() const { return LivesLeft; }
 
+	/** Plays a pose or reaction that is not an action: it locks nothing and is skipped while an action runs. */
+	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
+
 	/** Full reset used by the restart loop instead of reloading the level. */
 	void ResetCombatState();
 
@@ -187,8 +190,6 @@ private:
 	/** Flinch or knockdown after a hit that landed, unless something protects the fighter from it. */
 	void StartHitReaction(const FAttackData& Attack);
 	class UAnimInstance* GetAnimInstance() const;
-	/** Plays a pose or reaction that is not an action. Skipped while an action is running. */
-	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
 
 	UPROPERTY()
 	TObjectPtr<const UActionData> CurrentAction;
