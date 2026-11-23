@@ -1,4 +1,7 @@
 #include "Combat/CombatantData.h"
+#include "Animation/AnimInstance.h"
+#include "Combat/ActionData.h"
+#include "Engine/SkeletalMesh.h"
 
 UCombatantData::UCombatantData()
 {

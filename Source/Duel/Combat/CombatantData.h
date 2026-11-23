@@ -5,7 +5,10 @@
 #include "Combat/CombatTypes.h"
 #include "CombatantData.generated.h"
 
+class UActionData;
+class UAnimInstance;
 class UCurveFloat;
+class USkeletalMesh;
 
 /**
  * Per-character combat numbers. Class defaults are the player's starting values from
@@ -18,6 +21,42 @@ class DUEL_API UCombatantData : public UPrimaryDataAsset
 
 public:
 	UCombatantData();
+
+	// --- Body and weapon. Swapping the character is done here, not in code. ---
+
+	UPROPERTY(EditAnywhere, Category = "Body")
+	TObjectPtr<USkeletalMesh> BodyMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Body")
+	TSubclassOf<UAnimInstance> AnimClass;
+
+	/** Socket or bone the weapon is held in. */
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	FName WeaponSocket = TEXT("hand_r");
+
+	/** Blade start and end in the socket's space, cm. */
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	FVector BladeBase = FVector::ZeroVector;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	FVector BladeTip = FVector(0.f, 0.f, 90.f);
+
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon", meta = (ClampMin = 1, Units = "cm"))
+	float WeaponTraceRadius = 12.f;
+
+	// --- Actions (sections 2 and 6) ---
+
+	/** The action each input starts from a neutral state. Combos continue through UActionData::ComboNext. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TMap<EActionInput, TObjectPtr<UActionData>> Actions;
+
+	/** A queued press older than this is dropped. Measured in real time. */
+	UPROPERTY(EditAnywhere, Category = "Actions", meta = (ClampMin = 0, Units = "s"))
+	float InputBufferSeconds = 0.4f;
+
+	/** A queued dodge uses the stick as it is when the dodge starts, if it is tilted further than this. */
+	UPROPERTY(EditAnywhere, Category = "Actions", meta = (ClampMin = 0, ClampMax = 1))
+	float DodgeRedirectThreshold = 0.5f;
 
 	UPROPERTY(EditAnywhere, Category = "Vitals", meta = (ClampMin = 1))
 	float MaxHealth = 100.f;

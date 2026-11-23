@@ -16,6 +16,17 @@ enum class EHitOutcome : uint8
 	Hit
 };
 
+/** The kinds of things a player can ask for. One row and one column of the cancel table each. */
+UENUM(BlueprintType)
+enum class EActionInput : uint8
+{
+	Attack,
+	Guard,
+	Dodge,
+	Jump,
+	Heal
+};
+
 UENUM(BlueprintType)
 enum class EPerilousType : uint8
 {

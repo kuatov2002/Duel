@@ -3,6 +3,7 @@
 #include "Combat/CombatDebug.h"
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
+#include "Combat/WeaponTraceComponent.h"
 #include "Game/DuelSettings.h"
 #include "Components/BoxComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -50,6 +51,8 @@ AGreyboxBoss::AGreyboxBoss()
 	Body->SetBoxExtent(FVector(60.f, 60.f, 130.f));
 	Body->SetCollisionProfileName(TEXT("Pawn"));
 	Body->SetCollisionResponseToChannel(ECC_Camera, ECR_Ignore);
+	// The box is also the cube's hurtbox for the player's weapon.
+	Body->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 
 	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
 

@@ -1,4 +1,8 @@
 #include "Combat/CombatComponent.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "Combat/ActionData.h"
+#include "GameFramework/Character.h"
 #include "Combat/CombatantData.h"
 #include "Combat/CombatDebug.h"
 #include "Combat/DuelGameplayTags.h"
@@ -47,6 +51,19 @@ void UCombatComponent::BeginPlay()
 
 void UCombatComponent::ResetCombatState()
 {
+	if (CurrentAction)
+	{
+		const UActionData* Stopped = CurrentAction;
+		ClearActionState();
+		const ACharacter* Character = Cast<ACharacter>(GetOwner());
+		if (UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr)
+		{
+			Anim->Montage_Stop(0.f, Stopped->Montage);
+		}
+	}
+	InputBuffer.Reset();
+	WindowCounts.Reset();
+
 	Health = GetData().MaxHealth;
 	Posture = 0.f;
 	StateTags.Reset();
@@ -395,5 +412,243 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 			Rate *= D.RegenByHealthFraction->GetFloatValue(Health / D.MaxHealth);
 		}
 		Posture = FMath::Max(0.f, Posture - Rate * DeltaTime);
+	}
+}
+
+// ---------------------------------------------------------------------------------------------
+// Actions, input buffer and cancel rules (section 6)
+// ---------------------------------------------------------------------------------------------
+
+namespace
+{
+	FGameplayTag CancelWindowFor(EActionInput Input)
+	{
+		switch (Input)
+		{
+		case EActionInput::Attack: return DuelTags::Window_Cancel_Attack;
+		case EActionInput::Guard: return DuelTags::Window_Cancel_Guard;
+		case EActionInput::Dodge: return DuelTags::Window_Cancel_Dodge;
+		case EActionInput::Jump: return DuelTags::Window_Cancel_Jump;
+		default: return DuelTags::Window_Cancel_Heal;
+		}
+	}
+}
+
+bool UCombatComponent::CanStartNow(EActionInput Input) const
+{
+	if (IsDead() || IsPostureBroken())
+	{
+		return false;
+	}
+	if (!CurrentAction)
+	{
+		return true;
+	}
+	// The whole cancel table is data: the current montage opens Window.Cancel.<X> where the
+	// table says X may interrupt it. An attack additionally chains through the combo window.
+	return StateTags.HasTagExact(CancelWindowFor(Input))
+		|| (Input == EActionInput::Attack && StateTags.HasTagExact(DuelTags::Window_Combo));
+}
+
+bool UCombatComponent::TryActivateOrBuffer(EActionInput Input, const FVector2D& Direction)
+{
+	if (Input == EActionInput::Guard)
+	{
+		// The button state is tracked even when the guard cannot come up yet.
+		bGuardInputDown = true;
+	}
+
+	if (CanStartNow(Input))
+	{
+		return Execute(Input, Direction);
+	}
+	if (StateTags.HasTagExact(DuelTags::Window_BufferOpen))
+	{
+		InputBuffer.Add({ Input, Direction, RealTime() });
+	}
+	return false;
+}
+
+void UCombatComponent::ReleaseInput(EActionInput Input)
+{
+	if (Input == EActionInput::Guard)
+	{
+		ReleaseGuard();
+	}
+}
+
+bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
+{
+	if (Input == EActionInput::Guard)
+	{
+		if (CurrentAction)
+		{
+			// Guard is an Instant cancel: the attack is dropped, not finished.
+			const UActionData* Cancelled = CurrentAction;
+			ClearActionState();
+			const ACharacter* Character = Cast<ACharacter>(GetOwner());
+			if (UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr)
+			{
+				Anim->Montage_Stop(0.1f, Cancelled->Montage);
+			}
+		}
+		// A queued tap still deflects when it finally runs, even though the button is already up.
+		const bool bStillDown = bGuardInputDown;
+		PressGuard();
+		if (!bStillDown)
+		{
+			ReleaseGuard();
+		}
+		return true;
+	}
+
+	if (Input == EActionInput::Jump)
+	{
+		ACharacter* Character = Cast<ACharacter>(GetOwner());
+		if (!Character || !Character->CanJump())
+		{
+			return false;
+		}
+		if (CurrentAction)
+		{
+			const UActionData* Cancelled = CurrentAction;
+			ClearActionState();
+			if (UAnimInstance* Anim = Character->GetMesh() ? Character->GetMesh()->GetAnimInstance() : nullptr)
+			{
+				Anim->Montage_Stop(0.1f, Cancelled->Montage);
+			}
+		}
+		Character->Jump();
+		return true;
+	}
+
+	const UActionData* Next = nullptr;
+	if (Input == EActionInput::Attack && CurrentAction && StateTags.HasTagExact(DuelTags::Window_Combo))
+	{
+		Next = CurrentAction->ComboNext;
+	}
+	if (!Next)
+	{
+		const TObjectPtr<UActionData>* Found = GetData().Actions.Find(Input);
+		Next = Found ? Found->Get() : nullptr;
+	}
+	if (!Next)
+	{
+		return false;
+	}
+	StartAction(Next, Direction);
+	return true;
+}
+
+void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& Direction)
+{
+	if (!Action)
+	{
+		return;
+	}
+	ClearActionState();
+	SetGuarding(false);
+
+	CurrentAction = Action;
+	// A dodge that waited in the buffer goes where the stick points now, if it points anywhere.
+	ActionDirection = MoveIntent.Size() > GetData().DodgeRedirectThreshold ? MoveIntent : Direction;
+	if (Action->StateTag.IsValid())
+	{
+		StateTags.AddTag(Action->StateTag);
+	}
+
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (Anim && Action->Montage)
+	{
+		Anim->Montage_Play(Action->Montage, Action->PlayRate);
+		// Blending out, not fully ended: the action is over when its last frame is reached, not a blend later.
+		FOnMontageBlendingOutStarted EndDelegate;
+		EndDelegate.BindUObject(this, &UCombatComponent::HandleMontageEnded);
+		Anim->Montage_SetBlendingOutDelegate(EndDelegate, Action->Montage);
+	}
+	OnActionStarted.Broadcast(Action);
+}
+
+void UCombatComponent::HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted)
+{
+	// An interrupted montage was replaced by the next action, which is already current.
+	if (!bInterrupted && CurrentAction && CurrentAction->Montage == Montage)
+	{
+		EndAction();
+	}
+}
+
+void UCombatComponent::ClearActionState()
+{
+	if (CurrentAction && CurrentAction->StateTag.IsValid())
+	{
+		StateTags.RemoveTag(CurrentAction->StateTag);
+	}
+	for (const TPair<FGameplayTag, int32>& Window : WindowCounts)
+	{
+		StateTags.RemoveTag(Window.Key);
+	}
+	WindowCounts.Reset();
+	CurrentAction = nullptr;
+	TrackingRate = 0.f;
+}
+
+void UCombatComponent::EndAction()
+{
+	if (!CurrentAction)
+	{
+		return;
+	}
+	ClearActionState();
+	// Back to neutral: anything still waiting in the buffer may run now.
+	DrainBuffer();
+	if (!CurrentAction && bGuardInputDown && !bGuardHeld && !IsDead() && !IsPostureBroken())
+	{
+		// The button was held through the action: the guard comes up, with no deflect window.
+		SetGuarding(true);
+	}
+}
+
+void UCombatComponent::OpenWindow(FGameplayTag WindowTag)
+{
+	if (!WindowTag.IsValid())
+	{
+		return;
+	}
+	if (++WindowCounts.FindOrAdd(WindowTag) == 1)
+	{
+		StateTags.AddTag(WindowTag);
+		DrainBuffer();
+	}
+}
+
+void UCombatComponent::CloseWindow(FGameplayTag WindowTag)
+{
+	int32* Count = WindowCounts.Find(WindowTag);
+	if (Count && --(*Count) <= 0)
+	{
+		WindowCounts.Remove(WindowTag);
+		StateTags.RemoveTag(WindowTag);
+	}
+}
+
+void UCombatComponent::DrainBuffer()
+{
+	const double Now = RealTime();
+	const double MaxAge = GetData().InputBufferSeconds;
+	InputBuffer.RemoveAll([Now, MaxAge](const FBufferedInput& Entry) { return Now - Entry.RealTime > MaxAge; });
+
+	// Oldest first, one action per window; whatever is left is discarded so a mash does not
+	// play out as a string of unwanted actions.
+	for (int32 Index = 0; Index < InputBuffer.Num(); ++Index)
+	{
+		const FBufferedInput Entry = InputBuffer[Index];
+		if (CanStartNow(Entry.Input))
+		{
+			InputBuffer.Reset();
+			Execute(Entry.Input, Entry.Direction);
+			return;
+		}
 	}
 }

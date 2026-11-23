@@ -1,14 +1,18 @@
 #include "Game/DuelPlayerCharacter.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatantData.h"
+#include "Combat/WeaponTraceComponent.h"
 #include "Duel.h"
 #include "Game/DuelGameMode.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
+#include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/LocalPlayer.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
@@ -22,21 +26,30 @@
 
 namespace
 {
-	// Section 7: the camera looks down 10 to 15 degrees so the player sits in the lower third.
+	// Section 7: the camera looks down so the player sits in the lower third.
 	constexpr float DefaultCameraPitch = -20.f;
 }
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
 {
 	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
+	// The capsule is the player's hurtbox (section 5).
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 
-	// Greybox has no lock-on yet: the body follows the camera so the guard arc points where the player looks.
+	// No lock-on yet: the body follows the camera so the guard arc points where the player looks.
 	bUseControllerRotationYaw = true;
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	GetCharacterMovement()->MaxWalkSpeed = 450.f;
 	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
 
+	// Standard mannequin placement inside the capsule.
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Combat windows are driven by animation: it must tick even when the mesh is off screen or headless.
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
 	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
+	WeaponTrace = CreateDefaultSubobject<UWeaponTraceComponent>(TEXT("WeaponTrace"));
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
@@ -48,25 +61,13 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 
-	// Placeholder visuals from engine content; replaced by the skeletal mesh at the character stage.
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder.Cylinder"));
 	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
 	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-
-	BodyMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("BodyMesh"));
-	BodyMesh->SetupAttachment(RootComponent);
-	BodyMesh->SetStaticMesh(Cylinder.Object);
-	BodyMesh->SetMaterial(0, ShapeMaterial.Object);
-	BodyMesh->SetRelativeScale3D(FVector(0.5f, 0.5f, 1.9f));
-	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-
-	NoseMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("NoseMesh"));
-	NoseMesh->SetupAttachment(RootComponent);
-	NoseMesh->SetStaticMesh(Cube.Object);
-	NoseMesh->SetMaterial(0, ShapeMaterial.Object);
-	NoseMesh->SetRelativeLocation(FVector(35.f, 0.f, 50.f));
-	NoseMesh->SetRelativeScale3D(FVector(0.4f, 0.15f, 0.15f));
-	NoseMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
+	WeaponMesh->SetupAttachment(GetMesh());
+	WeaponMesh->SetStaticMesh(Cube.Object);
+	WeaponMesh->SetMaterial(0, ShapeMaterial.Object);
+	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void ADuelPlayerCharacter::BeginPlay()
@@ -75,13 +76,28 @@ void ADuelPlayerCharacter::BeginPlay()
 	{
 		Combat->Data = UDuelSettings::Get().PlayerData.LoadSynchronous();
 	}
-	Super::BeginPlay();
 
-	// Light fighter on dark ground (section 10).
-	for (UStaticMeshComponent* Part : { BodyMesh.Get(), NoseMesh.Get() })
+	// Body and weapon from data, before components begin play.
+	const UCombatantData& Data = Combat->GetData();
+	if (Data.BodyMesh)
 	{
-		Part->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.85f, 0.85f, 0.8f));
+		GetMesh()->SetSkeletalMesh(Data.BodyMesh);
+		GetMesh()->SetAnimInstanceClass(Data.AnimClass);
 	}
+	WeaponTrace->SetMesh(GetMesh());
+	WeaponTrace->SocketName = Data.WeaponSocket;
+	WeaponTrace->BladeBase = Data.BladeBase;
+	WeaponTrace->BladeTip = Data.BladeTip;
+	WeaponTrace->Radius = Data.WeaponTraceRadius;
+
+	// The placeholder blade is a stretched cube laid exactly along the traced segment.
+	const FVector Blade = Data.BladeTip - Data.BladeBase;
+	WeaponMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Data.WeaponSocket);
+	WeaponMesh->SetRelativeLocationAndRotation((Data.BladeBase + Data.BladeTip) * 0.5f, FRotationMatrix::MakeFromZ(Blade).Rotator());
+	WeaponMesh->SetRelativeScale3D(FVector(0.04f, 0.08f, Blade.Size() / 100.f));
+	WeaponMesh->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.9f, 0.9f, 0.95f));
+
+	Super::BeginPlay();
 
 	SpawnTransform = GetActorTransform();
 	Combat->OnReset.AddUObject(this, &ADuelPlayerCharacter::HandleCombatReset);
@@ -132,21 +148,48 @@ void ADuelPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 	}
 
 	Input->BindAction(Config->MoveAction, ETriggerEvent::Triggered, this, &ADuelPlayerCharacter::Move);
+	Input->BindAction(Config->MoveAction, ETriggerEvent::Completed, this, &ADuelPlayerCharacter::StopMoving);
 	Input->BindAction(Config->LookAction, ETriggerEvent::Triggered, this, &ADuelPlayerCharacter::Look);
 	Input->BindAction(Config->MouseLookAction, ETriggerEvent::Triggered, this, &ADuelPlayerCharacter::Look);
 
-	// Started fires on the frame of the press: the deflect window opens with no startup.
-	Input->BindAction(Config->GuardAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::GuardPressed);
-	Input->BindAction(Config->GuardAction, ETriggerEvent::Completed, this, &ADuelPlayerCharacter::GuardReleased);
-	Input->BindAction(Config->GuardAction, ETriggerEvent::Canceled, this, &ADuelPlayerCharacter::GuardReleased);
+	// Started fires on the frame of the press. Every request goes through the same door,
+	// TryActivateOrBuffer, so the buffer and the cancel rules apply to all of them alike.
+	Input->BindAction(Config->GuardAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Guard);
+	Input->BindAction(Config->AttackAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Attack);
+	Input->BindAction(Config->DodgeAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Dodge);
+	Input->BindAction(Config->JumpAction, ETriggerEvent::Started, this, &ADuelPlayerCharacter::Request, EActionInput::Jump);
+
+	for (const ETriggerEvent Released : { ETriggerEvent::Completed, ETriggerEvent::Canceled })
+	{
+		Input->BindActionValueLambda(Config->GuardAction, Released, [this](const FInputActionValue&)
+		{
+			Combat->ReleaseInput(EActionInput::Guard);
+		});
+	}
+}
+
+void ADuelPlayerCharacter::Request(EActionInput Input)
+{
+	Combat->TryActivateOrBuffer(Input, Combat->GetMoveIntent());
 }
 
 void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
+	Combat->SetMoveIntent(Axis);
+	if (Combat->IsActionActive())
+	{
+		// Attacks and steps move by root motion only: exact distance, predictable spacing.
+		return;
+	}
 	const FRotator YawRotation(0.f, GetControlRotation().Yaw, 0.f);
 	AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::X), Axis.Y);
 	AddMovementInput(FRotationMatrix(YawRotation).GetUnitAxis(EAxis::Y), Axis.X);
+}
+
+void ADuelPlayerCharacter::StopMoving(const FInputActionValue& Value)
+{
+	Combat->SetMoveIntent(FVector2D::ZeroVector);
 }
 
 void ADuelPlayerCharacter::Look(const FInputActionValue& Value)
@@ -154,14 +197,4 @@ void ADuelPlayerCharacter::Look(const FInputActionValue& Value)
 	const FVector2D Axis = Value.Get<FVector2D>();
 	AddControllerYawInput(Axis.X);
 	AddControllerPitchInput(Axis.Y);
-}
-
-void ADuelPlayerCharacter::GuardPressed()
-{
-	Combat->PressGuard();
-}
-
-void ADuelPlayerCharacter::GuardReleased()
-{
-	Combat->ReleaseGuard();
 }

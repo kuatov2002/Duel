@@ -6,10 +6,13 @@
 #include "Combat/CombatTypes.h"
 #include "CombatComponent.generated.h"
 
+class UActionData;
+class UAnimMontage;
 class UCombatantData;
 
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnHitResolved, const FHitResolution&);
 DECLARE_MULTICAST_DELEGATE(FOnCombatEvent);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnActionStarted, const UActionData*);
 
 /**
  * Combat state shared by the player and the boss: health, posture, state tags and the
@@ -37,6 +40,44 @@ public:
 
 	void PressGuard();
 	void ReleaseGuard();
+
+	// --- Actions (section 6). Every player request enters through TryActivateOrBuffer. ---
+
+	/**
+	 * Starts what the input asks for if the cancel rules allow it right now. Otherwise queues
+	 * the press while the buffer window is open. Returns true if something started.
+	 * Direction is the stick at the time of the press, used by dodges.
+	 */
+	bool TryActivateOrBuffer(EActionInput Input, const FVector2D& Direction = FVector2D::ZeroVector);
+
+	/** Only guard cares about the button coming up. */
+	void ReleaseInput(EActionInput Input);
+
+	/** Starts an action unconditionally. Reactions and AI use this; players go through TryActivateOrBuffer. */
+	void StartAction(const UActionData* Action, const FVector2D& Direction = FVector2D::ZeroVector);
+
+	/** Ends the current action as if its montage had finished. */
+	void EndAction();
+
+	const UActionData* GetCurrentAction() const { return CurrentAction; }
+	bool IsActionActive() const { return CurrentAction != nullptr; }
+	/** Direction chosen for the current action by the dodge rule. */
+	FVector2D GetActionDirection() const { return ActionDirection; }
+	int32 GetNumBufferedInputs() const { return InputBuffer.Num(); }
+
+	/** The stick right now. Fed every frame by the pawn. */
+	void SetMoveIntent(const FVector2D& Intent) { MoveIntent = Intent; }
+	FVector2D GetMoveIntent() const { return MoveIntent; }
+
+	/** Called by Anim Notify States. Windows are counted, so overlapping ones behave. */
+	void OpenWindow(FGameplayTag WindowTag);
+	void CloseWindow(FGameplayTag WindowTag);
+
+	/** Degrees per second the fighter may turn towards its target, set by ANS_Tracking. */
+	void SetTrackingRate(float DegreesPerSecond) { TrackingRate = DegreesPerSecond; }
+	float GetTrackingRate() const { return TrackingRate; }
+
+	FOnActionStarted OnActionStarted;
 
 	// --- Hit resolution ---
 
@@ -85,6 +126,30 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
+	struct FBufferedInput
+	{
+		EActionInput Input;
+		FVector2D Direction;
+		/** World real time: hitstop and slow motion must not age or preserve a press. */
+		double RealTime;
+	};
+
+	bool CanStartNow(EActionInput Input) const;
+	bool Execute(EActionInput Input, const FVector2D& Direction);
+	/** Runs the oldest queued press that the rules allow now and drops the rest. */
+	void DrainBuffer();
+	void ClearActionState();
+	void HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted);
+
+	UPROPERTY()
+	TObjectPtr<const UActionData> CurrentAction;
+
+	TArray<FBufferedInput> InputBuffer;
+	TMap<FGameplayTag, int32> WindowCounts;
+	FVector2D MoveIntent = FVector2D::ZeroVector;
+	FVector2D ActionDirection = FVector2D::ZeroVector;
+	float TrackingRate = 0.f;
+
 	bool IsAttackInGuardArc(const AActor* Attacker) const;
 	void BreakPosture();
 	void SetGuarding(bool bGuarding);

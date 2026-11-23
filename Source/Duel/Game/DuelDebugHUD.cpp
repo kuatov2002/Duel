@@ -1,4 +1,5 @@
 #include "Game/DuelDebugHUD.h"
+#include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatDebug.h"
 #include "Combat/CombatantData.h"
@@ -72,6 +73,10 @@ void ADuelDebugHUD::DrawHUD()
 	const float NextPerfectMs = Player->GetNextPerfectWindow() * 1000.f;
 	Line(FString::Printf(TEXT("Perfect window %3.0f ms  (spam %d)"), NextPerfectMs, Player->GetSpamCount()),
 		Player->GetSpamCount() > 0 ? FLinearColor(1.f, 0.5f, 0.1f) : FLinearColor::White);
+
+	const UActionData* Action = Player->GetCurrentAction();
+	Line(FString::Printf(TEXT("Action %s  buffered %d  %s"), Action ? *Action->GetName() : TEXT("none"), Player->GetNumBufferedInputs(),
+		*Player->StateTags.ToStringSimple()));
 
 	// Timeline. X axis: press time relative to contact, contact at 0. A press inside the
 	// coloured bands would have been a deflect.

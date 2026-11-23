@@ -5,6 +5,8 @@
 #if WITH_DEV_AUTOMATION_TESTS
 
 #include "Combat/CombatComponent.h"
+#include "Combat/WeaponTraceComponent.h"
+#include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
 #include "Engine/World.h"
 #include "GameFramework/Actor.h"
@@ -59,7 +61,12 @@ struct FCombatTestWorld
 	UCombatComponent* SpawnFighter(const FVector& Location, float YawDegrees = 0.f, UClass* ActorClass = AActor::StaticClass())
 	{
 		AActor* Actor = World->SpawnActor<AActor>(ActorClass);
-		USceneComponent* Root = NewObject<USceneComponent>(Actor);
+		// The root doubles as the hurtbox the weapon trace looks for.
+		UCapsuleComponent* Root = NewObject<UCapsuleComponent>(Actor);
+		Root->InitCapsuleSize(42.f, 96.f);
+		Root->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+		Root->SetCollisionResponseToAllChannels(ECR_Ignore);
+		Root->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 		Actor->SetRootComponent(Root);
 		Root->RegisterComponent();
 		Actor->SetActorLocationAndRotation(Location, FRotator(0.f, YawDegrees, 0.f));
