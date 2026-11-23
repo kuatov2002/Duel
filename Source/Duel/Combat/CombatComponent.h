@@ -64,6 +64,8 @@ public:
 	/** Perfect window the next press would get, after the spam penalty. */
 	float GetNextPerfectWindow() const;
 	int32 GetSpamCount() const { return SpamCount; }
+	/** Spam count the next press would get. */
+	int32 GetNextSpamCount() const;
 
 	/** Newest last. Kept for the debug timeline and telemetry. */
 	const TArray<FHitResolution>& GetRecentExchanges() const { return RecentExchanges; }
@@ -72,6 +74,8 @@ public:
 	FGameplayTagContainer StateTags;
 
 	FOnHitResolved OnHitResolved;
+	/** A press arrived just after an unanswered hit; the resolution now carries how late it was. */
+	FOnHitResolved OnExchangeAmended;
 	FOnCombatEvent OnPostureBroken;
 	FOnCombatEvent OnDied;
 	FOnCombatEvent OnReset;
@@ -83,19 +87,31 @@ protected:
 private:
 	bool IsAttackInGuardArc(const AActor* Attacker) const;
 	void BreakPosture();
+	void SetGuarding(bool bGuarding);
 	/** Hitstop on this fighter (and Other, if any), plus sound and camera shake. */
-	void PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other);
+	void PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other, const FVector& Location);
 	double GameTime() const;
 	double RealTime() const;
 
 	float Health = 0.f;
 	float Posture = 0.f;
 
+	/** The button itself. Survives stagger, death and reset: the player may hold it through them. */
+	bool bGuardInputDown = false;
+	/** Whether the character is actually guarding right now. */
 	bool bGuardHeld = false;
 	/** Game time of the newest guard press that has not been spent on a deflect. */
 	double PressGameTime = -1.e9;
 	/** Perfect window that press earned, frozen at press time so later spam cannot change it. */
 	float PressPerfectWindow = 0.f;
+	float PressLateWindowEnd = 0.f;
+	/**
+	 * The press before that one. A second press that lands just after contact must not erase
+	 * a first press that was in time, so the resolver can fall back to this one.
+	 */
+	double PrevPressGameTime = -1.e9;
+	float PrevPressPerfectWindow = 0.f;
+	float PrevPressLateWindowEnd = 0.f;
 	/** Game time of the last press of any kind; drives the spam penalty only. */
 	double LastAnyPressGameTime = -1.e9;
 	int32 SpamCount = 0;

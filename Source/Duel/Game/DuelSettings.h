@@ -6,6 +6,7 @@
 
 class UCombatantData;
 class UDuelInputConfig;
+class UMaterialInterface;
 
 /**
  * Project-level pointers to the data assets the C++ classes use. Stored in DefaultGame.ini so
@@ -27,4 +28,8 @@ public:
 
 	UPROPERTY(Config, EditAnywhere, Category = "Data")
 	TSoftObjectPtr<UDuelInputConfig> InputConfig;
+
+	/** Unlit material with a "Color" vector parameter, used by the outcome flash. */
+	UPROPERTY(Config, EditAnywhere, Category = "Data")
+	TSoftObjectPtr<UMaterialInterface> FlashMaterial;
 };

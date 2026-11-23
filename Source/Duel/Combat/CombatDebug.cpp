@@ -13,6 +13,8 @@ namespace
 	TAutoConsoleVariable<float> CVarHitstopScale(TEXT("combat.HitstopScale"), 1.f, TEXT("Multiplier on every hitstop duration."), ECVF_Default);
 	TAutoConsoleVariable<float> CVarShakeScale(TEXT("combat.ShakeScale"), 1.f, TEXT("Multiplier on every combat camera shake."), ECVF_Default);
 
+	TAutoConsoleVariable<float> CVarFlashScale(TEXT("combat.FlashScale"), 1.f, TEXT("Multiplier on the size of outcome flashes. 0 turns them off."), ECVF_Default);
+
 	// One command instead of a slider per parameter: sets any property of a loaded UCombatantData.
 	FAutoConsoleCommand SetCommand(
 		TEXT("combat.Set"),
@@ -53,4 +55,5 @@ namespace DuelDebug
 	FName BossAttackForce() { return FName(*CVarBossAttackForce.GetValueOnGameThread()); }
 	float HitstopScale() { return CVarHitstopScale.GetValueOnGameThread(); }
 	float ShakeScale() { return CVarShakeScale.GetValueOnGameThread(); }
+	float FlashScale() { return CVarFlashScale.GetValueOnGameThread(); }
 }

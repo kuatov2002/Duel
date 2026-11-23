@@ -2,9 +2,12 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/GameModeBase.h"
+#include "Combat/CombatTypes.h"
 #include "DuelGameMode.generated.h"
 
-/** Owns the death and restart loop. Restart resets state in place; the level is never reloaded. */
+class UCombatComponent;
+
+/** Owns the death and restart loop and the per-session exchange log. Restart resets state in place; the level is never reloaded. */
 UCLASS()
 class DUEL_API ADuelGameMode : public AGameModeBase
 {
@@ -15,6 +18,9 @@ public:
 
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 
+	/** Called by the player pawn: starts logging its exchanges and watches for its death. */
+	void RegisterPlayer(UCombatComponent* PlayerCombat);
+
 	void NotifyPlayerDied();
 
 	/** Resets every fighter in the world to its spawn state. */
@@ -23,6 +29,17 @@ public:
 	UPROPERTY(EditDefaultsOnly, Category = "Duel", meta = (ClampMin = 0, Units = "s"))
 	float RestartDelay = 1.5f;
 
+protected:
+	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
+
 private:
+	void LogExchange(const TCHAR* Event, const FHitResolution& Resolution);
+	void WriteExchangeLog();
+
 	FTimerHandle RestartTimer;
+
+	/** One CSV row per hit taken, plus a row for every press that came just too late (section 13.8). */
+	FString ExchangeLog;
+	FString ExchangeLogPath;
+	TWeakObjectPtr<UCombatComponent> LoggedCombat;
 };

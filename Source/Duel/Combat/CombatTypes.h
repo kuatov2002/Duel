@@ -78,6 +78,10 @@ struct FHitResolution
 	UPROPERTY(BlueprintReadOnly, Category = "Combat")
 	float PressOffsetMs = 0.f;
 
+	/** Perfect window the relevant press had after the spam penalty, in ms. For telemetry. */
+	UPROPERTY(BlueprintReadOnly, Category = "Combat")
+	float PerfectWindowMs = 0.f;
+
 	UPROPERTY(BlueprintReadOnly, Category = "Combat")
 	float DamageDealt = 0.f;
 
@@ -105,4 +109,12 @@ struct FOutcomeFeedback
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
 	TObjectPtr<USoundBase> Sound;
+
+	/** Flash at the point of contact. Outcomes must differ by colour and by size (colour-blind safe). */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
+	FLinearColor FlashColor = FLinearColor::White;
+
+	/** Flash radius in cm. 0 = no flash. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0, Units = "cm"))
+	float FlashSize = 0.f;
 };

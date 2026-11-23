@@ -12,7 +12,7 @@ class UInputAction;
 UENUM()
 enum class EBotStyle : uint8
 {
-	Timed,   // times each press to the strike, with a human reaction delay and timing error
+	Timed,   // reacts to each wind-up and times a press, with human delay and error
 	Spammer, // mashes guard without looking at the attack
 	Turtle   // holds guard forever
 };
@@ -21,11 +21,13 @@ struct FBotProfile
 {
 	FName Name;
 	EBotStyle Style = EBotStyle::Timed;
-	/** The bot cannot press sooner than this after a wind-up starts. */
+	/** The bot cannot press sooner than this after the cue (start of a wind-up, or the previous strike of a series). */
 	float ReactionTime = 0.f;
-	/** Each press lands within plus or minus this of the moment the bot aimed for. */
-	float TimingJitter = 0.f;
-	/** How long before contact the bot aims to press. */
+	/** Standard deviation of the press time that does not depend on how long the bot waited, in seconds. */
+	float MotorNoise = 0.f;
+	/** Standard deviation of the press time as a fraction of the wait from cue to contact: long waits are judged worse. */
+	float IntervalNoise = 0.f;
+	/** How long before contact the bot means to press. */
 	float AimLead = 0.075f;
 };
 
@@ -34,8 +36,12 @@ struct FBotProfile
  * it only injects Enhanced Input actions, so every press goes through the same bindings as
  * a real pad. It never calls combat functions directly.
  *
+ * The timed style models a practised player: it sees a cue (a wind-up starting), knows from
+ * practice how long that attack takes, and counts from the cue. It does not read the contact
+ * time from the game; its error grows with the length of the wait.
+ *
  * Enable with -Bot=<Profile> on the command line or the bot.Profile console variable.
- * -BotSeconds=<N> ends the run after N seconds of game time, -BotSeed=<N> fixes the timing errors.
+ * -BotSeconds=<N> ends the run after N seconds of game time, -BotSeed=<N> fixes the randomness.
  */
 UCLASS()
 class DUEL_API APlayerBotController : public APlayerController
@@ -55,6 +61,7 @@ protected:
 private:
 	void Inject(const UInputAction* Action, const FVector2D& Value);
 	void TickTimed(const AGreyboxBoss& Boss, double Now);
+	float Gaussian();
 	void HandleHitResolved(const FHitResolution& Resolution);
 	void WriteSummary();
 
@@ -65,9 +72,15 @@ private:
 	UPROPERTY()
 	TObjectPtr<const UDuelInputConfig> Input;
 
-	// Timed style: one planned press per wind-up.
-	bool bPlannedThisSwing = false;
-	double PlannedPressTime = 0.0;
+	// Timed style: one planned press per strike.
+	int32 PlannedAttackSerial = INDEX_NONE;
+	int32 PlannedStrikeIndex = INDEX_NONE;
+	double PlannedPressTime = TNumericLimits<double>::Max();
+	/**
+	 * The bot counts on this clock, not on world time. It stops while the pawn is in hitstop,
+	 * because the boss is frozen for the same time and a human counts from what is on screen.
+	 */
+	double PerceivedTime = 0.0;
 	double HoldGuardUntil = 0.0;
 
 	// Run totals.
@@ -75,7 +88,7 @@ private:
 	int32 NumDeaths = 0;
 	int32 NumGuardBreaks = 0;
 	int32 NumBossBreaks = 0;
+	float DamageTaken = 0.f;
 	double SumOffsetMs = 0.0;
 	int32 NumOffsets = 0;
-	FString ExchangeLog;
 };

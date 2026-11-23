@@ -56,9 +56,9 @@ struct FCombatTestWorld
 	}
 
 	/** A bare actor with a combat component and the document's default player numbers. */
-	UCombatComponent* SpawnFighter(const FVector& Location, float YawDegrees = 0.f)
+	UCombatComponent* SpawnFighter(const FVector& Location, float YawDegrees = 0.f, UClass* ActorClass = AActor::StaticClass())
 	{
-		AActor* Actor = World->SpawnActor<AActor>();
+		AActor* Actor = World->SpawnActor<AActor>(ActorClass);
 		USceneComponent* Root = NewObject<USceneComponent>(Actor);
 		Actor->SetRootComponent(Root);
 		Root->RegisterComponent();

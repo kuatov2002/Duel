@@ -13,14 +13,47 @@ UENUM()
 enum class EGreyboxPhase : uint8
 {
 	Idle,
-	Telegraph,
-	Active,
+	Attacking, // wind-ups and strikes of one attack, up to the end of its last active window
 	Recovery
 };
 
+/** One attack of the cube: a list of strike moments on a timeline that starts with the wind-up. */
+USTRUCT()
+struct FGreyboxAttack
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	FName Id;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0))
+	float Weight = 1.f;
+
+	/** Seconds from the start of the attack, ascending. The first one is the telegraph length. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	TArray<float> StrikeTimes;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float Recovery = 0.8f;
+
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	FAttackData Hit;
+
+	/** Pose the cube leans into before a strike. Each attack needs its own silhouette. */
+	UPROPERTY(EditAnywhere, Category = "Pose")
+	FRotator WindUpPose = FRotator(25.f, 0.f, 0.f);
+
+	UPROPERTY(EditAnywhere, Category = "Pose")
+	FRotator StrikePose = FRotator(-40.f, 0.f, 0.f);
+
+	/** Mirror the roll of the poses on every other strike, like alternating slashes. */
+	UPROPERTY(EditAnywhere, Category = "Pose")
+	bool bAlternateSides = false;
+};
+
 /**
- * Greybox opponent: a cube with one attack on a fixed loop. The wind-up is the cube leaning
- * back, the strike is it snapping forward. Throwaway body, but it hits through the real
+ * Greybox opponent: a cube that picks between a few attacks on a loop. A wind-up is the cube
+ * leaning, a strike is it snapping the other way. Throwaway body, but it hits through the real
  * FAttackData -> ResolveIncomingHit path, so the deflect core is tuned on final code.
  */
 UCLASS()
@@ -35,21 +68,35 @@ public:
 
 	UCombatComponent* GetCombat() const { return Combat; }
 	EGreyboxPhase GetPhase() const { return Phase; }
-	/** Seconds until the strike lands, or a negative value when no strike is coming. */
+
+	/** Seconds until the next strike of the current attack lands, or negative when none is coming. */
 	float GetTimeToImpact() const;
 
-	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
-	float IdleTime = 1.2f;
+	/** The attack in progress (wind-up, strikes or recovery), or null while idle. */
+	const FGreyboxAttack* GetCurrentAttack() const { return CurrentAttack(); }
+	/** Index into the current attack's StrikeTimes of the strike that comes next. */
+	int32 GetNextStrikeIndex() const { return NextStrike; }
+	/** Seconds since the current attack's wind-up began. Only meaningful while Attacking. */
+	float GetAttackElapsed() const { return PhaseTime; }
 
-	/** Wind-up. Section 9.2: reaction time plus a difficulty buffer. */
+	/** Number of attacks started so far. Identifies one attack instance to an observer. */
+	int32 GetAttackSerial() const { return AttackSerial; }
+
+	/** Number of strikes thrown so far. Lets an observer tell one strike of a series from the next. */
+	int32 GetStrikeSerial() const { return StrikeSerial; }
+
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	TArray<FGreyboxAttack> Attacks;
+
+	/** Pause between attacks is picked from this range (section 9.4, phase 1 aggression). */
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
-	float TelegraphTime = 0.6f;
+	float IdleTimeMin = 0.6f;
 
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float IdleTimeMax = 1.5f;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0.01, Units = "s"))
 	float ActiveTime = 0.1f;
-
-	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
-	float RecoveryTime = 0.8f;
 
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "cm"))
 	float AttackRange = 300.f;
@@ -58,14 +105,19 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, ClampMax = 360, Units = "deg"))
 	float AttackArcDegrees = 120.f;
 
+	/** Overrides the random pick and combat.BossAttackForce. Used by tests. */
 	UPROPERTY(EditAnywhere, Category = "Attack")
-	FAttackData Attack;
+	FName ForcedAttackId;
 
-	/** Turn rate while idle and winding up, in degrees per second. */
+	/** 0 = different every run. -BotSeed on the command line overrides it. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	int32 RandomSeed = 0;
+
+	/** Turn rate while idle and during the first wind-up, in degrees per second. */
 	UPROPERTY(EditAnywhere, Category = "Tracking")
 	float TrackingRate = 360.f;
 
-	/** Tracking drops to this for the last TrackingLockTime of the wind-up. */
+	/** Rate for the last TrackingLockTime before a strike and between strikes of a series. */
 	UPROPERTY(EditAnywhere, Category = "Tracking")
 	float LateTrackingRate = 60.f;
 
@@ -79,8 +131,12 @@ protected:
 	virtual void BeginPlay() override;
 
 private:
-	float PhaseDuration(EGreyboxPhase InPhase) const;
-	void EnterPhase(EGreyboxPhase NewPhase);
+	const FGreyboxAttack* CurrentAttack() const;
+	bool IsStrikeActive() const;
+	void EnterIdle();
+	void BeginAttack();
+	void BeginStrike(float Overshoot);
+	int32 PickAttack();
 	void StrikeTargetsInRange(double HitTime);
 	void TrackTarget(float DeltaTime);
 	void UpdatePose();
@@ -102,7 +158,21 @@ private:
 	TObjectPtr<UStaticMeshComponent> Mesh;
 
 	EGreyboxPhase Phase = EGreyboxPhase::Idle;
+	/** Seconds since the current phase began; for Attacking, since the attack began. */
 	float PhaseTime = 0.f;
+	float IdleTime = 0.f;
+
+	int32 AttackIndex = INDEX_NONE;
+	/** Index into StrikeTimes of the next strike to throw. */
+	int32 NextStrike = 0;
+	int32 StrikeSerial = 0;
+	int32 AttackSerial = 0;
+
+	int32 LastAttackIndex = INDEX_NONE;
+	int32 SameAttackStreak = 0;
+	FRandomStream Random;
+	bool bTargetWasBroken = false;
+	bool bPunishPending = false;
 
 	/** One swing, one hit per target. */
 	TSet<TWeakObjectPtr<AActor>> HitThisSwing;

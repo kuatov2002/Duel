@@ -85,13 +85,10 @@ void ADuelPlayerCharacter::BeginPlay()
 
 	SpawnTransform = GetActorTransform();
 	Combat->OnReset.AddUObject(this, &ADuelPlayerCharacter::HandleCombatReset);
-	Combat->OnDied.AddWeakLambda(this, [this]()
+	if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
 	{
-		if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
-		{
-			GameMode->NotifyPlayerDied();
-		}
-	});
+		GameMode->RegisterPlayer(Combat);
+	}
 }
 
 void ADuelPlayerCharacter::HandleCombatReset()

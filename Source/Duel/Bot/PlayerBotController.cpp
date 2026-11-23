@@ -28,11 +28,12 @@ namespace
 	{
 		static const FBotProfile Profiles[] =
 		{
-			// Name, Style, ReactionTime, TimingJitter, AimLead
-			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.075f },
-			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.06f, 0.075f },
-			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f },
-			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f },
+			// Name, Style, ReactionTime, MotorNoise, IntervalNoise, AimLead
+			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f },
+			// Starting guess; to be replaced by the values Scripts/AnalyzeOffsets.py prints for a human session.
+			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f },
+			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f },
+			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f },
 		};
 		for (const FBotProfile& Candidate : Profiles)
 		{
@@ -78,8 +79,6 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 	Random.Initialize(Seed);
 	FParse::Value(FCommandLine::Get(), TEXT("BotSeconds="), RunSeconds);
 
-	ExchangeLog = TEXT("time,attack,outcome,had_press,offset_ms,player_hp,player_posture\n");
-
 	if (UCombatComponent* Combat = InPawn->FindComponentByClass<UCombatComponent>())
 	{
 		Combat->OnHitResolved.AddUObject(this, &APlayerBotController::HandleHitResolved);
@@ -107,6 +106,14 @@ void APlayerBotController::Inject(const UInputAction* Action, const FVector2D& V
 	}
 }
 
+float APlayerBotController::Gaussian()
+{
+	// Box-Muller. The lower bound keeps the logarithm finite.
+	const float U = FMath::Max(Random.GetFraction(), 1.e-6f);
+	const float V = Random.GetFraction();
+	return FMath::Sqrt(-2.f * FMath::Loge(U)) * FMath::Cos(2.f * PI * V);
+}
+
 void APlayerBotController::PlayerTick(float DeltaTime)
 {
 	const APawn* BotPawn = GetPawn();
@@ -132,7 +139,8 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		switch (Profile.Style)
 		{
 		case EBotStyle::Timed:
-			TickTimed(*Boss, Now);
+			PerceivedTime += DeltaTime * BotPawn->CustomTimeDilation;
+			TickTimed(*Boss, PerceivedTime);
 			break;
 		case EBotStyle::Spammer:
 			// Down for the first half of every interval, up for the second.
@@ -159,49 +167,49 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		}
 	}
 
-	// Injected input is consumed by the input tick inside Super, in this same frame.
 	Super::PlayerTick(DeltaTime);
 }
 
 void APlayerBotController::TickTimed(const AGreyboxBoss& Boss, double Now)
 {
-	const float TimeToImpact = Boss.GetTimeToImpact();
-	if (TimeToImpact >= 0.f && !bPlannedThisSwing)
+	const FGreyboxAttack* Attack = Boss.GetCurrentAttack();
+	const int32 Strike = Boss.GetNextStrikeIndex();
+	if (!Attack)
 	{
-		// The bot has just seen the wind-up. It aims for a moment before contact, misses that
-		// moment by a random error, and in any case cannot act before its reaction time is up.
-		bPlannedThisSwing = true;
-		const double Aimed = Now + TimeToImpact - Profile.AimLead + Random.FRandRange(-Profile.TimingJitter, Profile.TimingJitter);
-		PlannedPressTime = FMath::Max(Aimed, Now + Profile.ReactionTime);
-	}
-
-	if (bPlannedThisSwing && Now >= PlannedPressTime)
-	{
-		HoldGuardUntil = Now + TapHoldTime;
+		// The attack ended or was interrupted: nothing left to answer.
 		PlannedPressTime = TNumericLimits<double>::Max();
 	}
-
-	if (Boss.GetPhase() == EGreyboxPhase::Idle)
+	else if (Attack->StrikeTimes.IsValidIndex(Strike) && (PlannedAttackSerial != Boss.GetAttackSerial() || PlannedStrikeIndex != Strike))
 	{
-		bPlannedThisSwing = false;
+		PlannedAttackSerial = Boss.GetAttackSerial();
+		PlannedStrikeIndex = Strike;
+
+		// The cue is what the bot can see: the wind-up starting, or the previous strike of a series.
+		const float CueOffset = Strike == 0 ? 0.f : Attack->StrikeTimes[Strike - 1];
+		const double CueTime = Now - Boss.GetAttackElapsed() + CueOffset;
+		// How long this attack takes from its cue is knowledge a practised player has; the bot
+		// counts that interval from the cue, and counts longer intervals less precisely.
+		const float Interval = Attack->StrikeTimes[Strike] - CueOffset;
+		const float Error = Gaussian() * Profile.MotorNoise + Gaussian() * Profile.IntervalNoise * Interval;
+		PlannedPressTime = FMath::Max(CueTime + Interval - Profile.AimLead + Error, CueTime + Profile.ReactionTime);
+	}
+
+	if (Now >= PlannedPressTime)
+	{
+		HoldGuardUntil = GetWorld()->GetTimeSeconds() + TapHoldTime;
+		PlannedPressTime = TNumericLimits<double>::Max();
 	}
 }
 
 void APlayerBotController::HandleHitResolved(const FHitResolution& Resolution)
 {
 	++OutcomeCounts[static_cast<int32>(Resolution.Outcome)];
+	DamageTaken += Resolution.DamageDealt;
 	if (Resolution.bHadPress)
 	{
 		SumOffsetMs += Resolution.PressOffsetMs;
 		++NumOffsets;
 	}
-
-	const UCombatComponent* Combat = GetPawn() ? GetPawn()->FindComponentByClass<UCombatComponent>() : nullptr;
-	ExchangeLog += FString::Printf(TEXT("%.3f,%s,%s,%d,%.1f,%.0f,%.0f\n"),
-		Resolution.HitTime, *Resolution.AttackId.ToString(),
-		*StaticEnum<EHitOutcome>()->GetNameStringByValue(static_cast<int64>(Resolution.Outcome)),
-		Resolution.bHadPress ? 1 : 0, Resolution.PressOffsetMs,
-		Combat ? Combat->GetHealth() : 0.f, Combat ? Combat->GetPosture() : 0.f);
 }
 
 void APlayerBotController::WriteSummary()
@@ -210,20 +218,16 @@ void APlayerBotController::WriteSummary()
 	{
 		return;
 	}
-	const FString Dir = FPaths::ProjectSavedDir() / TEXT("Telemetry");
-	const FString ProfileName = Profile.Name.ToString();
-	FFileHelper::SaveStringToFile(ExchangeLog, *(Dir / FString::Printf(TEXT("%s_exchanges.csv"), *ProfileName)));
-
-	const FString SummaryPath = Dir / TEXT("summary.csv");
+	const FString SummaryPath = FPaths::ProjectSavedDir() / TEXT("Telemetry") / TEXT("summary.csv");
 	FString Summary;
 	if (!FPaths::FileExists(SummaryPath))
 	{
-		Summary = TEXT("profile,seconds,perfect,late,guard,hit,deaths,guard_breaks,boss_breaks,mean_offset_ms\n");
+		Summary = TEXT("profile,seconds,perfect,late,guard,hit,damage_taken,deaths,guard_breaks,boss_breaks,mean_offset_ms\n");
 	}
-	Summary += FString::Printf(TEXT("%s,%.0f,%d,%d,%d,%d,%d,%d,%d,%.1f\n"), *ProfileName, GetWorld()->GetTimeSeconds(),
+	Summary += FString::Printf(TEXT("%s,%.0f,%d,%d,%d,%d,%.0f,%d,%d,%d,%.1f\n"), *Profile.Name.ToString(), GetWorld()->GetTimeSeconds(),
 		OutcomeCounts[static_cast<int32>(EHitOutcome::PerfectDeflect)], OutcomeCounts[static_cast<int32>(EHitOutcome::LateDeflect)],
 		OutcomeCounts[static_cast<int32>(EHitOutcome::Guard)], OutcomeCounts[static_cast<int32>(EHitOutcome::Hit)],
-		NumDeaths, NumGuardBreaks, NumBossBreaks, NumOffsets > 0 ? SumOffsetMs / NumOffsets : 0.0);
+		DamageTaken, NumDeaths, NumGuardBreaks, NumBossBreaks, NumOffsets > 0 ? SumOffsetMs / NumOffsets : 0.0);
 	FFileHelper::SaveStringToFile(Summary, *SummaryPath, FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
 
 	// One summary per run.

@@ -3,6 +3,7 @@
 #include "Combat/CombatDebug.h"
 #include "Combat/DuelGameplayTags.h"
 #include "Combat/DuelHitCameraShake.h"
+#include "Combat/OutcomeFlash.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -49,8 +50,8 @@ void UCombatComponent::ResetCombatState()
 	Health = GetData().MaxHealth;
 	Posture = 0.f;
 	StateTags.Reset();
-	bGuardHeld = false;
 	PressGameTime = -1.e9;
+	PrevPressGameTime = -1.e9;
 	LastAnyPressGameTime = -1.e9;
 	SpamCount = 0;
 	LastPostureDamageGameTime = -1.e9;
@@ -58,6 +59,8 @@ void UCombatComponent::ResetCombatState()
 	HitstopEndRealTime = 0.0;
 	GetOwner()->CustomTimeDilation = 1.f;
 	RecentExchanges.Reset();
+	// A button held through the restart keeps guarding, without a fresh deflect window.
+	SetGuarding(bGuardInputDown);
 	OnReset.Broadcast();
 }
 
@@ -66,15 +69,33 @@ bool UCombatComponent::IsPostureBroken() const
 	return StateTags.HasTagExact(DuelTags::State_PostureBroken);
 }
 
+int32 UCombatComponent::GetNextSpamCount() const
+{
+	return (GameTime() - LastAnyPressGameTime < GetData().SpamRepeatInterval) ? SpamCount + 1 : 0;
+}
+
 float UCombatComponent::GetNextPerfectWindow() const
 {
 	const UCombatantData& D = GetData();
-	const int32 Count = (GameTime() - LastAnyPressGameTime < D.SpamRepeatInterval) ? SpamCount + 1 : 0;
-	return FMath::Max(D.MinPerfectWindow, D.PerfectWindow - Count * D.SpamPenaltyPerPress);
+	return FMath::Max(D.MinPerfectWindow, D.PerfectWindow - GetNextSpamCount() * D.SpamPenaltyPerPress);
+}
+
+void UCombatComponent::SetGuarding(bool bGuarding)
+{
+	bGuardHeld = bGuarding;
+	if (bGuarding)
+	{
+		StateTags.AddTag(DuelTags::State_Guarding);
+	}
+	else
+	{
+		StateTags.RemoveTag(DuelTags::State_Guarding);
+	}
 }
 
 void UCombatComponent::PressGuard()
 {
+	bGuardInputDown = true;
 	if (IsDead() || IsPostureBroken())
 	{
 		return;
@@ -82,14 +103,19 @@ void UCombatComponent::PressGuard()
 
 	// The window is frozen here, at the press, so the answer to "was this perfect" is decided
 	// by this press alone and not by whatever the player mashes afterwards.
+	PrevPressGameTime = PressGameTime;
+	PrevPressPerfectWindow = PressPerfectWindow;
+	PrevPressLateWindowEnd = PressLateWindowEnd;
+
+	const UCombatantData& D = GetData();
 	PressPerfectWindow = GetNextPerfectWindow();
+	SpamCount = GetNextSpamCount();
+	PressLateWindowEnd = FMath::Max(PressPerfectWindow, D.LateWindowEnd - SpamCount * D.SpamLatePenaltyPerPress);
 
 	const double Now = GameTime();
-	SpamCount = (Now - LastAnyPressGameTime < GetData().SpamRepeatInterval) ? SpamCount + 1 : 0;
 	LastAnyPressGameTime = Now;
 	PressGameTime = Now;
-	bGuardHeld = true;
-	StateTags.AddTag(DuelTags::State_Guarding);
+	SetGuarding(true);
 
 	// Debug readout: a press that arrives just after an unanswered hit is shown as "late by N ms".
 	if (RecentExchanges.Num() > 0)
@@ -99,14 +125,16 @@ void UCombatComponent::PressGuard()
 		{
 			Last.bHadPress = true;
 			Last.PressOffsetMs = static_cast<float>((Now - Last.HitTime) * 1000.0);
+			Last.PerfectWindowMs = PressPerfectWindow * 1000.f;
+			OnExchangeAmended.Broadcast(Last);
 		}
 	}
 }
 
 void UCombatComponent::ReleaseGuard()
 {
-	bGuardHeld = false;
-	StateTags.RemoveTag(DuelTags::State_Guarding);
+	bGuardInputDown = false;
+	SetGuarding(false);
 }
 
 bool UCombatComponent::IsAttackInGuardArc(const AActor* Attacker) const
@@ -138,9 +166,24 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 
 	// Single source of truth for timing: contact time from the hit detector against the press
 	// timestamp. Notify windows are never consulted here.
-	const double SincePress = Result.HitTime - PressGameTime;
+	double UsedPressTime = PressGameTime;
+	float UsedPerfectWindow = PressPerfectWindow;
+	float UsedLateWindowEnd = PressLateWindowEnd;
+	// The newest press came after contact, but the one before it was in time: that one answers the hit.
+	const bool bUsePreviousPress = Result.HitTime < PressGameTime
+		&& PrevPressGameTime <= Result.HitTime
+		&& Result.HitTime - PrevPressGameTime <= PrevPressLateWindowEnd;
+	if (bUsePreviousPress)
+	{
+		UsedPressTime = PrevPressGameTime;
+		UsedPerfectWindow = PrevPressPerfectWindow;
+		UsedLateWindowEnd = PrevPressLateWindowEnd;
+	}
+
+	const double SincePress = Result.HitTime - UsedPressTime;
 	Result.bHadPress = FMath::Abs(SincePress) < PressRelevanceSeconds;
 	Result.PressOffsetMs = Result.bHadPress ? static_cast<float>(-SincePress * 1000.0) : 0.f;
+	Result.PerfectWindowMs = Result.bHadPress ? UsedPerfectWindow * 1000.f : 0.f;
 
 	// A press after contact (SincePress < 0) defends nothing, even if it was in the same frame.
 	const bool bCanDefend = !bWasPostureBroken && SincePress >= 0.0 && IsAttackInGuardArc(Attack.Instigator.Get());
@@ -149,9 +192,9 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	{
 		Result.Outcome = EHitOutcome::Avoided;
 	}
-	else if (bCanDefend && Attack.bCanDeflect && Attack.PerilousType != EPerilousType::Sweep && SincePress <= D.LateWindowEnd)
+	else if (bCanDefend && Attack.bCanDeflect && Attack.PerilousType != EPerilousType::Sweep && SincePress <= UsedLateWindowEnd)
 	{
-		Result.Outcome = SincePress <= PressPerfectWindow ? EHitOutcome::PerfectDeflect : EHitOutcome::LateDeflect;
+		Result.Outcome = SincePress <= UsedPerfectWindow ? EHitOutcome::PerfectDeflect : EHitOutcome::LateDeflect;
 	}
 	else if (bCanDefend && bGuardHeld && Attack.bCanGuard && Attack.PerilousType == EPerilousType::None)
 	{
@@ -181,7 +224,11 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		// by rhythmic presses while one press cannot answer two hits.
 		SpamCount = 0;
 		LastAnyPressGameTime = -1.e9;
-		PressGameTime = -1.e9;
+		PrevPressGameTime = -1.e9;
+		if (!bUsePreviousPress)
+		{
+			PressGameTime = -1.e9;
+		}
 		break;
 	}
 	case EHitOutcome::Guard:
@@ -199,7 +246,7 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	if (DuelDebug::GodMode())
 	{
 		const APawn* OwnerPawn = Cast<APawn>(GetOwner());
-		if (OwnerPawn && OwnerPawn->IsPlayerControlled())
+		if (OwnerPawn && Cast<APlayerController>(OwnerPawn->GetController()))
 		{
 			Result.DamageDealt = 0.f;
 		}
@@ -211,7 +258,7 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		if (IsDead())
 		{
 			Result.bKilled = true;
-			ReleaseGuard();
+			SetGuarding(false);
 			StateTags.AddTag(DuelTags::State_Dead);
 		}
 	}
@@ -219,7 +266,13 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 
 	if (const FOutcomeFeedback* OutcomeFeedback = D.Feedback.Find(Result.Outcome))
 	{
-		PlayFeedback(*OutcomeFeedback, AttackerCombat);
+		// Where the weapons meet: a little in front of the defender, at chest height.
+		FVector Contact = GetOwner()->GetActorLocation();
+		if (Attacker)
+		{
+			Contact += (Attacker->GetActorLocation() - Contact).GetSafeNormal2D() * 70.f;
+		}
+		PlayFeedback(*OutcomeFeedback, AttackerCombat, Contact);
 	}
 
 	RecentExchanges.Add(Result);
@@ -253,10 +306,10 @@ void UCombatComponent::AddPosture(float Amount, bool bCanBreak)
 
 void UCombatComponent::BreakPosture()
 {
-	ReleaseGuard();
+	SetGuarding(false);
 	StateTags.AddTag(DuelTags::State_PostureBroken);
 	PostureBrokenUntilGameTime = GameTime() + GetData().PostureBreakDuration;
-	PlayFeedback(GetData().PostureBreakFeedback, nullptr);
+	PlayFeedback(GetData().PostureBreakFeedback, nullptr, GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 60.f));
 	OnPostureBroken.Broadcast();
 }
 
@@ -272,8 +325,10 @@ void UCombatComponent::ApplyHitstop(float Seconds)
 	HitstopEndRealTime = FMath::Max(HitstopEndRealTime, RealTime() + Seconds);
 }
 
-void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other)
+void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other, const FVector& Location)
 {
+	AOutcomeFlash::Spawn(GetWorld(), Location, Feedback.FlashColor, Feedback.FlashSize * DuelDebug::FlashScale());
+
 	ApplyHitstop(Feedback.Hitstop);
 	if (Other)
 	{
@@ -282,7 +337,7 @@ void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatCom
 
 	if (Feedback.Sound)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, Feedback.Sound, GetOwner()->GetActorLocation(), 1.f, FMath::FRandRange(0.95f, 1.05f));
+		UGameplayStatics::PlaySoundAtLocation(this, Feedback.Sound, Location, 1.f, FMath::FRandRange(0.95f, 1.05f));
 	}
 
 	const float Shake = Feedback.ShakeScale * DuelDebug::ShakeScale();
@@ -321,6 +376,8 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 			StateTags.RemoveTag(DuelTags::State_PostureBroken);
 			Posture = D.MaxPosture * D.PostureAfterBreakFraction;
 			LastPostureDamageGameTime = Now;
+			// Still holding the button after the stagger: the guard comes back up by itself.
+			SetGuarding(bGuardInputDown);
 		}
 		return;
 	}

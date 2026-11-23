@@ -12,4 +12,5 @@ namespace DuelDebug
 	DUEL_API FName BossAttackForce();
 	DUEL_API float HitstopScale();
 	DUEL_API float ShakeScale();
+	DUEL_API float FlashScale();
 }

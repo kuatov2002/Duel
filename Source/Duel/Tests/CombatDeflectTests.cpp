@@ -4,7 +4,10 @@
 
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
+#include "GameFramework/Pawn.h"
+#include "GameFramework/PlayerController.h"
 #include "GameFramework/WorldSettings.h"
+#include "HAL/IConsoleManager.h"
 #include "Greybox/GreyboxBoss.h"
 
 namespace
@@ -39,7 +42,8 @@ namespace
 		/** Fresh state, one press, then a hit that lands Delay seconds after the press. */
 		FHitResolution PressThenHit(double Delay, bool bHold, FAttackData Attack)
 		{
-			Defender->ResetCombatState();
+			Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 			Attacker->ResetCombatState();
 			Defender->PressGuard();
 			if (!bHold)
@@ -72,6 +76,7 @@ bool FDeflectWindowsTest::RunTest(const FString& Parameters)
 	TestOutcome(*this, TEXT("tap still deflects after release"), Pair.PressThenHit(0.1, false).Outcome, EHitOutcome::PerfectDeflect);
 	TestOutcome(*this, TEXT("press 10 ms after contact"), Pair.PressThenHit(-0.010).Outcome, EHitOutcome::Hit);
 
+	Pair.Defender->ReleaseGuard();
 	Pair.Defender->ResetCombatState();
 	const FHitResolution NoPress = Pair.Defender->ResolveIncomingHit(Pair.MakeAttack());
 	TestOutcome(*this, TEXT("no press"), NoPress.Outcome, EHitOutcome::Hit);
@@ -93,13 +98,13 @@ bool FDeflectWindowsTest::RunTest(const FString& Parameters)
 
 	Pair.PressThenHit(0.3);
 	TestEqual(TEXT("guard: no damage"), Pair.Defender->GetHealth(), 100.f);
-	TestEqual(TEXT("guard: defender posture"), Pair.Defender->GetPosture(), 12.f);
+	TestEqual(TEXT("guard: defender posture"), Pair.Defender->GetPosture(), 22.f);
 	TestEqual(TEXT("guard: attacker posture"), Pair.Attacker->GetPosture(), 0.f);
 
 	FAttackData Heavy = Pair.MakeAttack();
 	Heavy.bHeavy = true;
 	Pair.PressThenHit(0.3, true, Heavy);
-	TestEqual(TEXT("heavy guard: defender posture"), Pair.Defender->GetPosture(), 25.f);
+	TestEqual(TEXT("heavy guard: defender posture"), Pair.Defender->GetPosture(), 45.f);
 
 	Pair.PressThenHit(-0.010);
 	TestEqual(TEXT("hit: damage"), Pair.Defender->GetHealth(), 80.f);
@@ -121,10 +126,26 @@ bool FDeflectSpamTest::RunTest(const FString& Parameters)
 	Pair.World.Advance(0.1f);
 	TestEqual(TEXT("third press would get"), Defender->GetNextPerfectWindow(), 0.050f, 0.001f);
 	Defender->PressGuard();
-	TestOutcome(*this, TEXT("60 ms after a penalised press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.06)).Outcome, EHitOutcome::LateDeflect);
+	// Two spam presses leave no late window at all: past the short perfect window it is a plain guard.
+	TestOutcome(*this, TEXT("60 ms after a twice penalised press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.06)).Outcome, EHitOutcome::Guard);
+
+	// One spam press narrows both windows: perfect to 100 ms, late to 140 ms.
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
+	Defender->PressGuard();
+	Pair.World.Advance(0.1f);
+	Defender->PressGuard();
+	TestOutcome(*this, TEXT("130 ms after a once penalised press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.13)).Outcome, EHitOutcome::LateDeflect);
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
+	Defender->PressGuard();
+	Pair.World.Advance(0.1f);
+	Defender->PressGuard();
+	TestOutcome(*this, TEXT("150 ms after a once penalised press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.15)).Outcome, EHitOutcome::Guard);
 
 	// The window never drops below the floor.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	for (int32 Press = 0; Press < 8; ++Press)
 	{
 		Defender->PressGuard();
@@ -135,7 +156,8 @@ bool FDeflectSpamTest::RunTest(const FString& Parameters)
 	TestOutcome(*this, TEXT("40 ms after a floor press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.04)).Outcome, EHitOutcome::PerfectDeflect);
 
 	// 500 ms of rest clears the penalty.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	Defender->PressGuard();
 	Pair.World.Advance(0.1f);
 	Defender->PressGuard();
@@ -143,7 +165,8 @@ bool FDeflectSpamTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("after rest"), Defender->GetNextPerfectWindow(), 0.150f, 0.001f);
 
 	// A successful deflect clears it at once, so a fast series is answered by rhythm.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	Defender->PressGuard();
 	Pair.World.Advance(0.1f);
 	Defender->PressGuard();
@@ -153,7 +176,8 @@ bool FDeflectSpamTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("spam count after success"), Defender->GetSpamCount(), 0);
 
 	// One press answers one hit: the second hit of a series needs its own press.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	Defender->PressGuard();
 	Defender->ResolveIncomingHit(Pair.MakeAttack(0.05));
 	TestOutcome(*this, TEXT("second hit on the same held press"), Defender->ResolveIncomingHit(Pair.MakeAttack(0.10)).Outcome, EHitOutcome::Guard);
@@ -200,6 +224,7 @@ bool FResolveOrderTest::RunTest(const FString& Parameters)
 	TestOutcome(*this, TEXT("undeflectable hit is guarded"), Pair.PressThenHit(0.05, true, NoDeflect).Outcome, EHitOutcome::Guard);
 
 	// I-frames come first, even over a perfect press.
+	Pair.Defender->ReleaseGuard();
 	Pair.Defender->ResetCombatState();
 	Pair.Defender->StateTags.AddTag(DuelTags::State_Invulnerable);
 	Pair.Defender->PressGuard();
@@ -235,7 +260,7 @@ bool FPostureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("break event"), NumBreaks, 1);
 	TestFalse(TEXT("guard dropped"), Defender->IsGuardHeld());
 
-	// Helpless for the stagger: cannot guard, and is hit.
+	// Helpless for the stagger: cannot guard, and is hit. The button stays held throughout.
 	Defender->PressGuard();
 	TestFalse(TEXT("cannot guard while broken"), Defender->IsGuardHeld());
 	TestOutcome(*this, TEXT("hit while broken"), Defender->ResolveIncomingHit(Pair.MakeAttack()).Outcome, EHitOutcome::Hit);
@@ -244,10 +269,14 @@ bool FPostureTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("still broken at 1.0 s"), Defender->IsPostureBroken());
 	Pair.World.Advance(0.3f);
 	TestFalse(TEXT("recovered after 1.2 s"), Defender->IsPostureBroken());
+	TestTrue(TEXT("held button guards again after the stagger"), Defender->IsGuardHeld());
 	TestEqual(TEXT("posture reset to half"), Defender->GetPosture(), 50.f, 0.01f);
+	TestOutcome(*this, TEXT("that guard has no deflect window"), Defender->ResolveIncomingHit(Pair.MakeAttack()).Outcome, EHitOutcome::Guard);
+	Defender->ReleaseGuard();
 
 	// Regeneration: 1 s delay, then 15 per second.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	Defender->ResolveIncomingHit(Pair.MakeAttack());
 	Defender->ResolveIncomingHit(Pair.MakeAttack());
 	TestEqual(TEXT("two hits"), Defender->GetPosture(), 20.f);
@@ -257,7 +286,8 @@ bool FPostureTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("regen after the delay"), Defender->GetPosture(), 20.f - 15.f * 0.5f, 0.6f);
 
 	// Holding guard doubles it.
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	Defender->ResolveIncomingHit(Pair.MakeAttack());
 	Defender->ResolveIncomingHit(Pair.MakeAttack());
 	Defender->PressGuard();
@@ -324,61 +354,151 @@ bool FDeathTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("no further events"), NumResolved, 5);
 	TestEqual(TEXT("no second death"), NumDeaths, 1);
 
-	Defender->ResetCombatState();
+	Defender->ReleaseGuard();
+		Defender->ResetCombatState();
 	TestEqual(TEXT("reset restores health"), Defender->GetHealth(), 100.f);
 	TestFalse(TEXT("reset clears death"), Defender->IsDead());
 	return true;
 }
 
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGreyboxFrameRateTest, "Duel.Greybox.SameOutcomesAtAnyFrameRate", DuelTestFlags)
-bool FGreyboxFrameRateTest::RunTest(const FString& Parameters)
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGodModeTest, "Duel.Combat.GodMode", DuelTestFlags)
+bool FGodModeTest::RunTest(const FString& Parameters)
 {
-	// The defender presses a fixed lead before each strike; the lead cycles through values
-	// that should give Perfect, Late, Guard and (no press) Hit.
-	const TArray<float> Leads = { 0.10f, 0.20f, 0.40f, -1.f };
-	const TArray<EHitOutcome> Expected = { EHitOutcome::PerfectDeflect, EHitOutcome::LateDeflect, EHitOutcome::Guard, EHitOutcome::Hit };
-	const int32 NumSwings = 8;
+	FCombatTestWorld World;
+	World.Advance(1.f);
+	UCombatComponent* Player = World.SpawnFighter(FVector::ZeroVector, 0.f, APawn::StaticClass());
+	UCombatComponent* Other = World.SpawnFighter(FVector(200.f, 0.f, 0.f), 180.f);
+	APlayerController* Controller = World.World->SpawnActor<APlayerController>();
+	Controller->Possess(CastChecked<APawn>(Player->GetOwner()));
 
-	for (const float Fps : { 30.f, 60.f, 144.f })
+	FAttackData Attack;
+	Attack.Damage = 20.f;
+
+	IConsoleVariable* GodMode = IConsoleManager::Get().FindConsoleVariable(TEXT("combat.GodMode"));
+	if (!TestNotNull(TEXT("combat.GodMode exists"), GodMode))
+	{
+		return false;
+	}
+	const int32 Previous = GodMode->GetInt();
+
+	GodMode->Set(1);
+	const FHitResolution Protected = Player->ResolveIncomingHit(Attack);
+	const FHitResolution Unprotected = Other->ResolveIncomingHit(Attack);
+	GodMode->Set(0);
+	const FHitResolution Normal = Player->ResolveIncomingHit(Attack);
+	GodMode->Set(Previous);
+
+	// The hit still resolves and still costs posture: only health is protected.
+	TestOutcome(*this, TEXT("god mode: outcome"), Protected.Outcome, EHitOutcome::Hit);
+	TestEqual(TEXT("god mode: no damage dealt"), Protected.DamageDealt, 0.f);
+	TestEqual(TEXT("god mode: posture still taken"), Player->GetPosture(), 20.f);
+	TestEqual(TEXT("god mode: only the player is protected"), Unprotected.DamageDealt, 20.f);
+	TestEqual(TEXT("without god mode: damage dealt"), Normal.DamageDealt, 20.f);
+	TestEqual(TEXT("health after one real hit"), Player->GetHealth(), 80.f);
+	return true;
+}
+
+namespace
+{
+	/**
+	 * Runs the cube against a defender who presses a fixed lead before each strike. Leads cycle
+	 * per strike; a negative lead means no press. Returns the outcome of every strike.
+	 */
+	TArray<EHitOutcome> RunScriptedDefence(float Fps, FName AttackId, const TArray<float>& Leads, int32 NumStrikes)
 	{
 		FCombatTestWorld World;
 		AGreyboxBoss* Boss = World.World->SpawnActor<AGreyboxBoss>(FVector::ZeroVector, FRotator::ZeroRotator);
+		Boss->ForcedAttackId = AttackId;
 		UCombatComponent* Defender = World.SpawnFighter(FVector(200.f, 0.f, 0.f), 180.f);
 
 		TArray<EHitOutcome> Outcomes;
 		Defender->OnHitResolved.AddLambda([&Outcomes](const FHitResolution& Resolution) { Outcomes.Add(Resolution.Outcome); });
 
-		bool bPressedThisSwing = false;
-		const int32 MaxFrames = FMath::RoundToInt(40.f * Fps);
-		for (int32 Frame = 0; Frame < MaxFrames && Outcomes.Num() < NumSwings; ++Frame)
+		int32 SeenSerial = 0;
+		bool bPressed = false;
+		const int32 MaxFrames = FMath::RoundToInt(60.f * Fps);
+		for (int32 Frame = 0; Frame < MaxFrames && Outcomes.Num() < NumStrikes; ++Frame)
 		{
 			World.Tick(1.f / Fps);
 
-			const float TimeToImpact = Boss->GetTimeToImpact();
-			if (TimeToImpact < 0.f)
+			if (Boss->GetStrikeSerial() != SeenSerial)
 			{
-				if (Boss->GetPhase() == EGreyboxPhase::Recovery)
-				{
-					Defender->ReleaseGuard();
-					bPressedThisSwing = false;
-				}
-				continue;
+				SeenSerial = Boss->GetStrikeSerial();
+				Defender->ReleaseGuard();
+				bPressed = false;
 			}
-			const float Lead = Leads[Outcomes.Num() % Leads.Num()];
-			if (!bPressedThisSwing && Lead >= 0.f && TimeToImpact <= Lead)
+			const float TimeToImpact = Boss->GetTimeToImpact();
+			const float Lead = Leads[SeenSerial % Leads.Num()];
+			if (TimeToImpact >= 0.f && !bPressed && Lead >= 0.f && TimeToImpact <= Lead)
 			{
 				Defender->PressGuard();
-				bPressedThisSwing = true;
+				bPressed = true;
 			}
 		}
+		return Outcomes;
+	}
 
-		// Exactly one hit per swing, and the same outcomes at every frame rate.
-		if (TestEqual(FString::Printf(TEXT("%.0f fps: hits"), Fps), Outcomes.Num(), NumSwings))
+	void CheckSameAtAnyFrameRate(FAutomationTestBase& Test, FName AttackId, const TArray<float>& Leads, const TArray<EHitOutcome>& Expected, int32 NumStrikes)
+	{
+		for (const float Fps : { 30.f, 60.f, 144.f })
 		{
-			for (int32 Swing = 0; Swing < NumSwings; ++Swing)
+			const TArray<EHitOutcome> Outcomes = RunScriptedDefence(Fps, AttackId, Leads, NumStrikes);
+			// Exactly one hit per strike, and the same outcomes at every frame rate.
+			if (Test.TestEqual(FString::Printf(TEXT("%s at %.0f fps: hits"), *AttackId.ToString(), Fps), Outcomes.Num(), NumStrikes))
 			{
-				TestOutcome(*this, *FString::Printf(TEXT("%.0f fps: swing %d"), Fps, Swing), Outcomes[Swing], Expected[Swing % Expected.Num()]);
+				for (int32 Strike = 0; Strike < NumStrikes; ++Strike)
+				{
+					TestOutcome(Test, *FString::Printf(TEXT("%s at %.0f fps: strike %d"), *AttackId.ToString(), Fps, Strike), Outcomes[Strike], Expected[Strike % Expected.Num()]);
+				}
 			}
+		}
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGreyboxFrameRateTest, "Duel.Greybox.SameOutcomesAtAnyFrameRate", DuelTestFlags)
+bool FGreyboxFrameRateTest::RunTest(const FString& Parameters)
+{
+	// Series: perfect, late, then an unanswered third cut. Each strike needs its own press.
+	CheckSameAtAnyFrameRate(*this, TEXT("A1_Series"), { 0.10f, 0.20f, -1.f },
+		{ EHitOutcome::PerfectDeflect, EHitOutcome::LateDeflect, EHitOutcome::Hit }, 9);
+
+	// Overhead: an early hold becomes a guard, then perfect, then unanswered.
+	CheckSameAtAnyFrameRate(*this, TEXT("A2_Overhead"), { 0.40f, 0.10f, -1.f },
+		{ EHitOutcome::Guard, EHitOutcome::PerfectDeflect, EHitOutcome::Hit }, 6);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FGreyboxAttackChoiceTest, "Duel.Greybox.AttackChoice", DuelTestFlags)
+bool FGreyboxAttackChoiceTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	AGreyboxBoss* Boss = World.World->SpawnActorDeferred<AGreyboxBoss>(AGreyboxBoss::StaticClass(), FTransform::Identity);
+	Boss->RandomSeed = 7;
+	Boss->FinishSpawning(FTransform::Identity);
+
+	// Nobody to hit: only the sequence of chosen attacks is under test.
+	TArray<FName> Sequence;
+	const FGreyboxAttack* Previous = nullptr;
+	for (int32 Frame = 0; Frame < 30 * 120; ++Frame)
+	{
+		World.Tick(1.f / 30.f);
+		const FGreyboxAttack* Current = Boss->GetCurrentAttack();
+		if (Current && Current != Previous)
+		{
+			Sequence.Add(Current->Id);
+		}
+		Previous = Current;
+	}
+
+	TestTrue(TEXT("many attacks in two minutes"), Sequence.Num() > 20);
+	TestTrue(TEXT("series is used"), Sequence.Contains(FName(TEXT("A1_Series"))));
+	TestTrue(TEXT("overhead is used"), Sequence.Contains(FName(TEXT("A2_Overhead"))));
+	for (int32 Index = 2; Index < Sequence.Num(); ++Index)
+	{
+		if (Sequence[Index] == Sequence[Index - 1] && Sequence[Index] == Sequence[Index - 2])
+		{
+			AddError(FString::Printf(TEXT("The same attack three times in a row at attack %d."), Index));
+			break;
 		}
 	}
 	return true;

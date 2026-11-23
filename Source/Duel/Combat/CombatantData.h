@@ -45,6 +45,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Deflect|Spam", meta = (ClampMin = 0, Units = "s"))
 	float MinPerfectWindow = 0.05f;
 
+	/**
+	 * End of the late window lost per spam press. The late window never ends before the
+	 * perfect one, so heavy spam leaves only a short perfect window and a plain guard.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Deflect|Spam", meta = (ClampMin = 0, Units = "s"))
+	float SpamLatePenaltyPerPress = 0.09f;
+
 	/** Full frontal sector in which guard and deflect work. */
 	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 0, ClampMax = 360, Units = "deg"))
 	float GuardArcDegrees = 140.f;
@@ -62,10 +69,10 @@ public:
 	float PostureOnLateDeflect = 8.f;
 
 	UPROPERTY(EditAnywhere, Category = "Posture|Taken")
-	float PostureOnGuard = 12.f;
+	float PostureOnGuard = 22.f;
 
 	UPROPERTY(EditAnywhere, Category = "Posture|Taken")
-	float PostureOnGuardHeavy = 25.f;
+	float PostureOnGuardHeavy = 45.f;
 
 	UPROPERTY(EditAnywhere, Category = "Posture|Taken")
 	float PostureOnHit = 10.f;
