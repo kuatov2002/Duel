@@ -19,10 +19,10 @@
 - [x] Бот: Perfect, Good, Spammer, Turtle против куба (проигрыш спамера и черепахи проверяется на этапе 5, см. `PLAYTEST_REPORT.md`)
 
 ## Этап 2. Архитектура действий
-- [ ] `UActionData`, монтажи, все ANS (HitWindow, DeflectWindow, IFrames, BufferOpen, ComboWindow, CancelWindow, Tracking, SuperArmor)
-- [ ] Буфер ввода 0,4 с по реальному времени, таблица отмен (раздел 6)
-- [ ] Трассы оружия: сокеты Base/Mid/Tip, свипы, субшаги, `HitThisSwing`
-- [ ] Автотесты: таблица отмен, буфер во время hitstop и slow-mo, трассы на 30/60/144
+- [x] `UActionData`, монтажи, все ANS (HitWindow, DeflectWindow, IFrames, BufferOpen, ComboWindow, CancelWindow, Tracking, SuperArmor)
+- [x] Буфер ввода 0,4 с по реальному времени, таблица отмен (раздел 6)
+- [x] Трассы оружия: сокеты Base/Mid/Tip, свипы, субшаги, `HitThisSwing`
+- [x] Автотесты: таблица отмен, буфер во время hitstop и slow-mo, трассы на 30/60/144
 
 ## Этап 3. Стойка, HP, реакции, добивание на кубе
 - [ ] Таблица стойки (раздел 3), реген от HP через кривую, guard break

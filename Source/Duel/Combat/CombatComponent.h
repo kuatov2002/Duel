@@ -69,12 +69,21 @@ public:
 	void SetMoveIntent(const FVector2D& Intent) { MoveIntent = Intent; }
 	FVector2D GetMoveIntent() const { return MoveIntent; }
 
-	/** Called by Anim Notify States. Windows are counted, so overlapping ones behave. */
+	/**
+	 * Opens or closes a window by hand. The windows of the current montage are opened by
+	 * RefreshWindows; this is for tests and for code-driven actions. Windows are counted, so
+	 * overlapping ones behave.
+	 */
 	void OpenWindow(FGameplayTag WindowTag);
 	void CloseWindow(FGameplayTag WindowTag);
 
-	/** Degrees per second the fighter may turn towards its target, set by ANS_Tracking. */
-	void SetTrackingRate(float DegreesPerSecond) { TrackingRate = DegreesPerSecond; }
+	/**
+	 * Brings the open windows in line with the current montage position. Runs every tick after
+	 * animation, and again before any input is judged, so a press never sees stale windows.
+	 */
+	void RefreshWindows();
+
+	/** Degrees per second the fighter may turn towards its target, from the ANS_Tracking window it is in. */
 	float GetTrackingRate() const { return TrackingRate; }
 
 	FOnActionStarted OnActionStarted;
@@ -126,6 +135,23 @@ protected:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 private:
+	/** One Anim Notify State of the current montage, copied out when the action starts. */
+	struct FMontageWindow
+	{
+		FGameplayTag Tag;      // invalid for a tracking window
+		float TrackingRate;    // used only by tracking windows
+		float Start;           // montage time
+		float End;
+		bool bOpen;
+	};
+
+	/** One AN_SetMontagePlayRate of the current montage. */
+	struct FMontageRateChange
+	{
+		float Time;
+		float Rate;
+	};
+
 	struct FBufferedInput
 	{
 		EActionInput Input;
@@ -143,6 +169,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<const UActionData> CurrentAction;
+
+	TArray<FMontageWindow> MontageWindows;
+	TArray<FMontageRateChange> MontageRateChanges;
+	int32 NextRateChange = 0;
 
 	TArray<FBufferedInput> InputBuffer;
 	TMap<FGameplayTag, int32> WindowCounts;

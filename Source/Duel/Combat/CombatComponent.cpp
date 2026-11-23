@@ -2,6 +2,7 @@
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
 #include "Combat/ActionData.h"
+#include "Combat/CombatNotifies.h"
 #include "GameFramework/Character.h"
 #include "Combat/CombatantData.h"
 #include "Combat/CombatDebug.h"
@@ -371,6 +372,8 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 {
 	Super::TickComponent(DeltaTime, TickType, ThisTickFunction);
 
+	RefreshWindows();
+
 	// Checked against real time because DeltaTime here is already scaled by the hitstop itself.
 	if (HitstopEndRealTime > 0.0 && RealTime() >= HitstopEndRealTime)
 	{
@@ -457,6 +460,7 @@ bool UCombatComponent::TryActivateOrBuffer(EActionInput Input, const FVector2D& 
 		// The button state is tracked even when the guard cannot come up yet.
 		bGuardInputDown = true;
 	}
+	RefreshWindows();
 
 	if (CanStartNow(Input))
 	{
@@ -557,17 +561,82 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 		StateTags.AddTag(Action->StateTag);
 	}
 
-	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	ACharacter* Character = Cast<ACharacter>(GetOwner());
 	UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr;
 	if (Anim && Action->Montage)
 	{
-		Anim->Montage_Play(Action->Montage, Action->PlayRate);
+		Character->SetAnimRootMotionTranslationScale(Action->RootMotionScale);
+		Anim->Montage_Play(Action->Montage, Action->PlayRate, EMontagePlayReturnType::MontageLength, Action->MontageStartTime);
+
+		// Copy the montage's window markup. From here on windows follow the montage position
+		// and never wait for a notify callback (see RefreshWindows).
+		for (const FAnimNotifyEvent& Event : Action->Montage->Notifies)
+		{
+			if (const UANS_CombatWindow* Window = Cast<UANS_CombatWindow>(Event.NotifyStateClass))
+			{
+				MontageWindows.Add({ Window->GetWindowTag(), 0.f, Event.GetTriggerTime(), Event.GetEndTriggerTime(), false });
+			}
+			else if (const UANS_Tracking* Tracking = Cast<UANS_Tracking>(Event.NotifyStateClass))
+			{
+				MontageWindows.Add({ FGameplayTag(), Tracking->Rate, Event.GetTriggerTime(), Event.GetEndTriggerTime(), false });
+			}
+			else if (const UAN_SetMontagePlayRate* RateChange = Cast<UAN_SetMontagePlayRate>(Event.Notify))
+			{
+				MontageRateChanges.Add({ Event.GetTriggerTime(), RateChange->Rate });
+			}
+		}
+		MontageRateChanges.Sort([](const FMontageRateChange& A, const FMontageRateChange& B) { return A.Time < B.Time; });
 		// Blending out, not fully ended: the action is over when its last frame is reached, not a blend later.
 		FOnMontageBlendingOutStarted EndDelegate;
 		EndDelegate.BindUObject(this, &UCombatComponent::HandleMontageEnded);
 		Anim->Montage_SetBlendingOutDelegate(EndDelegate, Action->Montage);
 	}
 	OnActionStarted.Broadcast(Action);
+	// Windows that start at the first frame (cancel into guard, for one) are open at once.
+	RefreshWindows();
+}
+
+void UCombatComponent::RefreshWindows()
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	UAnimInstance* Anim = (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+	if (!CurrentAction || !CurrentAction->Montage || !Anim || !Anim->Montage_IsPlaying(CurrentAction->Montage))
+	{
+		return;
+	}
+	// Opening a window can start the next action, which replaces everything read below.
+	const UActionData* Action = CurrentAction;
+	const float Position = Anim->Montage_GetPosition(Action->Montage);
+
+	while (MontageRateChanges.IsValidIndex(NextRateChange) && Position >= MontageRateChanges[NextRateChange].Time)
+	{
+		Anim->Montage_SetPlayRate(Action->Montage, MontageRateChanges[NextRateChange].Rate);
+		++NextRateChange;
+	}
+
+	TrackingRate = 0.f;
+	for (int32 Index = 0; Index < MontageWindows.Num() && CurrentAction == Action; ++Index)
+	{
+		FMontageWindow& Window = MontageWindows[Index];
+		const bool bInside = Position >= Window.Start && Position < Window.End;
+		if (!Window.Tag.IsValid())
+		{
+			TrackingRate = bInside ? Window.TrackingRate : TrackingRate;
+		}
+		else if (bInside != Window.bOpen)
+		{
+			Window.bOpen = bInside;
+			const FGameplayTag Tag = Window.Tag;
+			if (bInside)
+			{
+				OpenWindow(Tag);
+			}
+			else
+			{
+				CloseWindow(Tag);
+			}
+		}
+	}
 }
 
 void UCombatComponent::HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted)
@@ -590,8 +659,15 @@ void UCombatComponent::ClearActionState()
 		StateTags.RemoveTag(Window.Key);
 	}
 	WindowCounts.Reset();
+	MontageWindows.Reset();
+	MontageRateChanges.Reset();
+	NextRateChange = 0;
 	CurrentAction = nullptr;
 	TrackingRate = 0.f;
+	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
+	{
+		Character->SetAnimRootMotionTranslationScale(1.f);
+	}
 }
 
 void UCombatComponent::EndAction()

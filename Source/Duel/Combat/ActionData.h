@@ -22,8 +22,17 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Action")
 	TObjectPtr<UAnimMontage> Montage;
 
+	/** Play rate at the start. AN_SetMontagePlayRate notifies on the montage may change it later. */
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0.05))
 	float PlayRate = 1.f;
+
+	/** Montage time to start from, to skip a clip's long preamble. */
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0, Units = "s"))
+	float MontageStartTime = 0.f;
+
+	/** Scales the clip's root motion so the action covers the distance the design asks for. */
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0))
+	float RootMotionScale = 1.f;
 
 	/** State tag held for the whole action, e.g. State.Attacking. */
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (Categories = "State"))

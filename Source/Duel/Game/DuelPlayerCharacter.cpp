@@ -84,6 +84,8 @@ void ADuelPlayerCharacter::BeginPlay()
 		GetMesh()->SetSkeletalMesh(Data.BodyMesh);
 		GetMesh()->SetAnimInstanceClass(Data.AnimClass);
 	}
+	// Windows are read from the montage position, so combat ticks after the mesh has advanced it.
+	Combat->AddTickPrerequisiteComponent(GetMesh());
 	WeaponTrace->SetMesh(GetMesh());
 	WeaponTrace->SocketName = Data.WeaponSocket;
 	WeaponTrace->BladeBase = Data.BladeBase;

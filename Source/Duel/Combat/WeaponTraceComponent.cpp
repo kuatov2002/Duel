@@ -2,17 +2,30 @@
 #include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatDebug.h"
+#include "Combat/CombatNotifies.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "Animation/AnimSequence.h"
+#include "Animation/Skeleton.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
+#include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
 
 UWeaponTraceComponent::UWeaponTraceComponent()
 {
 	PrimaryComponentTick.bCanEverTick = true;
-	// After animation has produced this frame's pose, so the socket is where the blade is drawn.
+	// After animation and movement, so the montage position and the body's place are this frame's.
 	PrimaryComponentTick.TickGroup = TG_PostPhysics;
+}
+
+void UWeaponTraceComponent::BeginPlay()
+{
+	Super::BeginPlay();
+	if (UCombatComponent* Combat = GetOwner()->FindComponentByClass<UCombatComponent>())
+	{
+		Combat->OnActionStarted.AddWeakLambda(this, [this](const UActionData* Action) { BeginAction(Action->Montage); });
+	}
 }
 
 void UWeaponTraceComponent::SetMesh(USkeletalMeshComponent* InMesh)
@@ -21,13 +34,69 @@ void UWeaponTraceComponent::SetMesh(USkeletalMeshComponent* InMesh)
 	bHasPrevious = false;
 }
 
-void UWeaponTraceComponent::BeginWindow(const UAnimMontage* Montage, float StartPosition, float EndPosition)
+void UWeaponTraceComponent::BeginAction(const UAnimMontage* Montage)
 {
-	bWindowActive = Montage != nullptr && EndPosition > StartPosition;
+	HitWindows.Reset();
 	WindowMontage = Montage;
-	WindowStart = StartPosition;
-	WindowEnd = EndPosition;
-	HitThisSwing.Reset();
+	NumSamplesTraced = 0;
+	if (!Montage)
+	{
+		return;
+	}
+	for (const FAnimNotifyEvent& Event : Montage->Notifies)
+	{
+		if (Cast<UANS_HitWindow>(Event.NotifyStateClass))
+		{
+			const float Length = Event.GetEndTriggerTime() - Event.GetTriggerTime();
+			// The grid divides the window evenly, so its last point is exactly the window's end.
+			const int32 NumSteps = FMath::Max(1, FMath::CeilToInt(Length / SampleInterval));
+			HitWindows.Add({ Event.GetTriggerTime(), Length / NumSteps, NumSteps, 0, {} });
+		}
+	}
+}
+
+bool UWeaponTraceComponent::EvaluateWeaponBone(const UAnimMontage* Montage, float MontageTime, FTransform& OutComponentSpace) const
+{
+	const USkeletalMesh* MeshAsset = Mesh->GetSkeletalMeshAsset();
+	if (!MeshAsset || Montage->SlotAnimTracks.Num() == 0)
+	{
+		return false;
+	}
+	const FAnimSegment* Segment = Montage->SlotAnimTracks[0].AnimTrack.GetSegmentAtTime(MontageTime);
+	const UAnimSequence* Sequence = Segment ? Cast<UAnimSequence>(Segment->GetAnimReference()) : nullptr;
+	const USkeleton* Skeleton = Sequence ? Sequence->GetSkeleton() : nullptr;
+	if (!Skeleton)
+	{
+		return false;
+	}
+
+	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
+	int32 BoneIndex = Bones.FindBoneIndex(SocketName);
+	if (BoneIndex == INDEX_NONE)
+	{
+		return false;
+	}
+
+	// Walk from the weapon bone up to the root, composing local transforms into component space.
+	const FAnimExtractContext Context(static_cast<double>(Segment->ConvertTrackPosToAnimPos(MontageTime)));
+	FTransform Result = FTransform::Identity;
+	for (; BoneIndex != INDEX_NONE; BoneIndex = Bones.GetParentIndex(BoneIndex))
+	{
+		FTransform Local;
+		if (BoneIndex == 0)
+		{
+			// Root motion is taken out of the pose and applied to the capsule, so in component
+			// space the root stays where the reference pose puts it.
+			Local = Bones.GetRefBonePose()[0];
+		}
+		else
+		{
+			Sequence->GetBoneTransform(Local, FSkeletonPoseBoneIndex(BoneIndex), Context, false);
+		}
+		Result = Result * Local;
+	}
+	OutComponentSpace = Result;
+	return true;
 }
 
 void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -40,113 +109,115 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 	}
 	const UAnimInstance* Anim = Mesh->GetAnimInstance();
 	const UAnimMontage* Montage = Anim ? Anim->GetCurrentActiveMontage() : nullptr;
-	const FTransform Socket = Mesh->GetSocketTransform(SocketName);
 	const float Position = Montage ? Anim->Montage_GetPosition(Montage) : 0.f;
+	const FTransform ComponentToWorld = Mesh->GetComponentTransform();
 
-	if (bWindowActive)
+	// This frame moved the montage from PreviousPosition to Position. That needs the montage
+	// to have been playing a frame ago; on its very first frame there is no motion to sweep.
+	const float Span = Position - PreviousPosition;
+	if (bHasPrevious && Montage && Montage == WindowMontage.Get() && PreviousMontage.Get() == Montage && Span > UE_SMALL_NUMBER)
 	{
-		if (Montage != WindowMontage.Get())
+		const UWorld* World = GetWorld();
+		const double FrameSeconds = World->GetDeltaSeconds();
+		const double FrameStartTime = World->GetTimeSeconds() - FrameSeconds;
+		const FVector BladePoints[3] = { BladeBase, (BladeBase + BladeTip) * 0.5f, BladeTip };
+
+		for (FHitWindow& Window : HitWindows)
 		{
-			// The attack was cancelled or finished.
-			bWindowActive = false;
-		}
-		else if (bHasPrevious)
-		{
-			// The pose a frame ago belongs to this montage only if it was already playing then.
-			const float From = PreviousMontage.Get() == Montage ? PreviousPosition : 0.f;
-			const float Span = Position - From;
-			if (Span > UE_SMALL_NUMBER)
+			// Process every grid point the montage has reached. Which frame a point falls into
+			// depends on the frame rate; the points themselves do not.
+			while (Window.NextSample <= Window.NumSteps)
 			{
-				// Portion of this frame that lies inside the hit window.
-				const float FromFraction = FMath::Clamp((WindowStart - From) / Span, 0.f, 1.f);
-				const float ToFraction = FMath::Clamp((WindowEnd - From) / Span, 0.f, 1.f);
-				if (ToFraction > FromFraction)
+				const float SampleTime = Window.Start + Window.NextSample * Window.Step;
+				if (SampleTime > Position)
 				{
-					SweepFrame(PreviousSocket, Socket, FromFraction, ToFraction);
+					break;
 				}
-			}
-			if (Position >= WindowEnd)
-			{
-				bWindowActive = false;
+				FTransform Bone;
+				if (!EvaluateWeaponBone(Montage, SampleTime, Bone))
+				{
+					// No animation data to sample: fall back to the rendered pose at the end of the frame.
+					Bone = Mesh->GetSocketTransform(SocketName, RTS_Component);
+				}
+
+				// Where inside this frame the montage was at the sample. The body may have moved
+				// during the frame (root motion), so its transform is interpolated to that moment.
+				const float Fraction = FMath::Clamp((SampleTime - PreviousPosition) / Span, 0.f, 1.f);
+				// Slerp rather than FTransform::Blend, which lerps raw quaternions and misbehaves
+				// when two frames of the same rotation have opposite quaternion signs.
+				const FTransform Body(
+					FQuat::Slerp(PreviousComponentToWorld.GetRotation(), ComponentToWorld.GetRotation(), Fraction),
+					FMath::Lerp(PreviousComponentToWorld.GetLocation(), ComponentToWorld.GetLocation(), Fraction),
+					ComponentToWorld.GetScale3D());
+				const FTransform BoneWorld = Bone * Body;
+
+				FVector Points[3];
+				for (int32 Index = 0; Index < 3; ++Index)
+				{
+					Points[Index] = BoneWorld.TransformPosition(BladePoints[Index]);
+				}
+
+				if (Window.NextSample == 0)
+				{
+					// First point of a new swing: nothing to sweep from yet.
+					HitThisSwing.Reset();
+				}
+				else
+				{
+					SweepSegment(Window.LastPoints, Points, FrameStartTime + Fraction * FrameSeconds);
+					++NumSamplesTraced;
+				}
+				for (int32 Index = 0; Index < 3; ++Index)
+				{
+					Window.LastPoints[Index] = Points[Index];
+				}
+				++Window.NextSample;
 			}
 		}
 	}
 
-	PreviousSocket = Socket;
+	PreviousComponentToWorld = ComponentToWorld;
 	PreviousMontage = Montage;
 	PreviousPosition = Position;
 	bHasPrevious = true;
 }
 
-void UWeaponTraceComponent::SweepFrame(const FTransform& Previous, const FTransform& Current, float FromFraction, float ToFraction)
+void UWeaponTraceComponent::SweepSegment(const FVector From[3], const FVector To[3], double HitTime)
 {
 	UWorld* World = GetWorld();
-	const FVector Points[] = { BladeBase, (BladeBase + BladeTip) * 0.5f, BladeTip };
-
-	auto PoseAt = [&Previous, &Current](float Fraction)
-	{
-		FTransform Pose;
-		Pose.Blend(Previous, Current, Fraction);
-		return Pose;
-	};
-	const FTransform Start = PoseAt(FromFraction);
-	const FTransform End = PoseAt(ToFraction);
-
-	// Enough substeps that no blade point travels further than one sphere radius per step.
-	float MaxTravel = 0.f;
-	for (const FVector& Point : Points)
-	{
-		MaxTravel = FMath::Max(MaxTravel, FVector::Dist(Start.TransformPosition(Point), End.TransformPosition(Point)));
-	}
-	const int32 NumSteps = FMath::Clamp(FMath::CeilToInt(MaxTravel / Radius), 1, MaxSubsteps);
-	LastSubstepCount = NumSteps;
-
-	const double FrameSeconds = World->GetDeltaSeconds();
-	const double FrameStartTime = World->GetTimeSeconds() - FrameSeconds;
 	const FCollisionShape Sphere = FCollisionShape::MakeSphere(Radius);
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponTrace), false, GetOwner());
+	const FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponTrace), false, GetOwner());
 	const bool bDraw = DuelDebug::ShowHitboxes();
 
-	for (int32 Step = 0; Step < NumSteps; ++Step)
+	for (int32 Index = 0; Index < 3; ++Index)
 	{
-		const float StepFrom = FMath::Lerp(FromFraction, ToFraction, static_cast<float>(Step) / NumSteps);
-		const float StepTo = FMath::Lerp(FromFraction, ToFraction, static_cast<float>(Step + 1) / NumSteps);
-		const FTransform PoseFrom = PoseAt(StepFrom);
-		const FTransform PoseTo = PoseAt(StepTo);
-		const double HitTime = FrameStartTime + StepTo * FrameSeconds;
-
-		for (const FVector& Point : Points)
+		FVector End = To[Index];
+		if (From[Index].Equals(End, 0.01))
 		{
-			const FVector A = PoseFrom.TransformPosition(Point);
-			FVector B = PoseTo.TransformPosition(Point);
-			if (A.Equals(B, 0.01))
-			{
-				// A zero-length sweep reports nothing; nudge it so a still blade can still touch.
-				B += FVector(0.f, 0.f, 0.02f);
-			}
-
-			TArray<FHitResult> Hits;
-			World->SweepMultiByChannel(Hits, A, B, FQuat::Identity, ECC_Weapon, Sphere, Params);
-			for (const FHitResult& Hit : Hits)
-			{
-				TryHit(Hit.GetActor(), HitTime);
-			}
-			if (bDraw)
-			{
-				DrawDebugSphere(World, B, Radius, 8, FColor::Red, false, 0.5f);
-			}
+			// A zero-length sweep reports nothing; nudge it so a still blade can still touch.
+			End += FVector(0.f, 0.f, 0.02f);
+		}
+		TArray<FHitResult> Hits;
+		World->SweepMultiByChannel(Hits, From[Index], End, FQuat::Identity, ECC_Weapon, Sphere, Params);
+		for (const FHitResult& Hit : Hits)
+		{
+			TryHit(Hit.GetActor(), HitTime);
+		}
+		if (bDraw)
+		{
+			DrawDebugSphere(World, End, Radius, 8, FColor::Red, false, 0.5f);
 		}
 	}
 }
 
-void UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
+bool UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
 {
 	UCombatComponent* TargetCombat = Target ? Target->FindComponentByClass<UCombatComponent>() : nullptr;
 	const UCombatComponent* OwnerCombat = GetOwner()->FindComponentByClass<UCombatComponent>();
 	const UActionData* Action = OwnerCombat ? OwnerCombat->GetCurrentAction() : nullptr;
 	if (!TargetCombat || !Action || HitThisSwing.Contains(Target))
 	{
-		return;
+		return false;
 	}
 
 	// Section 13.5: no hits through walls. The blade tip may poke through thin geometry, so the
@@ -156,7 +227,7 @@ void UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
 	Params.AddIgnoredActor(Target);
 	if (GetWorld()->LineTraceSingleByChannel(Wall, GetOwner()->GetActorLocation(), Target->GetActorLocation(), ECC_Visibility, Params))
 	{
-		return;
+		return false;
 	}
 
 	HitThisSwing.Add(Target);
@@ -168,4 +239,5 @@ void UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
 	Attack.Instigator = GetOwner();
 	Attack.HitTime = HitTime;
 	TargetCombat->ResolveIncomingHit(Attack);
+	return true;
 }

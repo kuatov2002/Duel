@@ -1,14 +1,19 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Animation/AnimNotifies/AnimNotify.h"
 #include "Animation/AnimNotifies/AnimNotifyState.h"
 #include "GameplayTagContainer.h"
 #include "CombatNotifies.generated.h"
 
 /**
- * Every timing window of an action is one of these on its montage. They are deliberately
- * thin: each one only tells the combat component "this window is open / closed". All rules
- * live in UCombatComponent, so a window can be dragged in the montage timeline with no code change.
+ * Every timing window of an action is one of these on its montage. They are markup only: the
+ * animator drags them in the timeline, and UCombatComponent reads their time ranges when the
+ * action starts and opens them from the montage position (UCombatComponent::RefreshWindows).
+ *
+ * They deliberately do nothing in NotifyBegin/NotifyEnd. The engine delivers queued notifies a
+ * frame or two after the montage crossed them, which at 30 fps is a 30 to 60 ms error on a
+ * 130 ms window, and a different error at every frame rate.
  */
 UCLASS(Abstract)
 class DUEL_API UANS_CombatWindow : public UAnimNotifyState
@@ -16,13 +21,9 @@ class DUEL_API UANS_CombatWindow : public UAnimNotifyState
 	GENERATED_BODY()
 
 public:
-	virtual void NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float TotalDuration, const FAnimNotifyEventReference& EventReference) override;
-	virtual void NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
-	virtual FString GetNotifyName_Implementation() const override;
-
-protected:
 	/** Tag held on the fighter while the window is open. */
 	virtual FGameplayTag GetWindowTag() const PURE_VIRTUAL(UANS_CombatWindow::GetWindowTag, return FGameplayTag(););
+	virtual FString GetNotifyName_Implementation() const override;
 };
 
 /** Presses that cannot act yet are queued while this is open. */
@@ -30,7 +31,7 @@ UCLASS(meta = (DisplayName = "Buffer Open"))
 class DUEL_API UANS_BufferOpen : public UANS_CombatWindow
 {
 	GENERATED_BODY()
-protected:
+public:
 	virtual FGameplayTag GetWindowTag() const override;
 };
 
@@ -39,7 +40,7 @@ UCLASS(meta = (DisplayName = "Combo Window"))
 class DUEL_API UANS_ComboWindow : public UANS_CombatWindow
 {
 	GENERATED_BODY()
-protected:
+public:
 	virtual FGameplayTag GetWindowTag() const override;
 };
 
@@ -51,7 +52,7 @@ class DUEL_API UANS_CancelWindow : public UANS_CombatWindow
 public:
 	UPROPERTY(EditAnywhere, Category = "Combat", meta = (Categories = "Window.Cancel"))
 	FGameplayTag CancelInto;
-protected:
+
 	virtual FGameplayTag GetWindowTag() const override { return CancelInto; }
 };
 
@@ -60,7 +61,7 @@ UCLASS(meta = (DisplayName = "I-Frames"))
 class DUEL_API UANS_IFrames : public UANS_CombatWindow
 {
 	GENERATED_BODY()
-protected:
+public:
 	virtual FGameplayTag GetWindowTag() const override;
 };
 
@@ -69,7 +70,7 @@ UCLASS(meta = (DisplayName = "Super Armor"))
 class DUEL_API UANS_SuperArmor : public UANS_CombatWindow
 {
 	GENERATED_BODY()
-protected:
+public:
 	virtual FGameplayTag GetWindowTag() const override;
 };
 
@@ -81,7 +82,7 @@ UCLASS(meta = (DisplayName = "Deflect Window"))
 class DUEL_API UANS_DeflectWindow : public UANS_CombatWindow
 {
 	GENERATED_BODY()
-protected:
+public:
 	virtual FGameplayTag GetWindowTag() const override;
 };
 
@@ -95,17 +96,28 @@ public:
 	/** Degrees per second. 0 on active frames. */
 	UPROPERTY(EditAnywhere, Category = "Combat", meta = (ClampMin = 0))
 	float Rate = 360.f;
-
-	virtual void NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float TotalDuration, const FAnimNotifyEventReference& EventReference) override;
-	virtual void NotifyEnd(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, const FAnimNotifyEventReference& EventReference) override;
 };
 
-/** The weapon can hit while this is open. Hands its exact montage time range to the weapon trace. */
+/** The weapon can hit while this is open. Read by UWeaponTraceComponent, which works from montage positions. */
 UCLASS(meta = (DisplayName = "Hit Window"))
 class DUEL_API UANS_HitWindow : public UAnimNotifyState
 {
 	GENERATED_BODY()
+};
+
+/**
+ * Changes the play rate of the montage it sits on. This is how a clip is retimed to the design:
+ * one rate up to the strike, another for the recovery, without touching the animation itself.
+ * Applied by UCombatComponent::RefreshWindows, so it does not show in the animation editor preview.
+ */
+UCLASS(meta = (DisplayName = "Set Montage Play Rate"))
+class DUEL_API UAN_SetMontagePlayRate : public UAnimNotify
+{
+	GENERATED_BODY()
 
 public:
-	virtual void NotifyBegin(USkeletalMeshComponent* MeshComp, UAnimSequenceBase* Animation, float TotalDuration, const FAnimNotifyEventReference& EventReference) override;
+	UPROPERTY(EditAnywhere, Category = "Combat", meta = (ClampMin = 0.05))
+	float Rate = 1.f;
+
+	virtual FString GetNotifyName_Implementation() const override;
 };
