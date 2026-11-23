@@ -8,6 +8,7 @@
 #include "Combat/DuelGameplayTags.h"
 #include "Components/BoxComponent.h"
 #include "Game/DuelPlayerCharacter.h"
+#include "Greybox/GreyboxBoss.h"
 #include "GameFramework/CharacterMovementComponent.h"
 
 // These tests run the real player character with its real montages and data assets. They
@@ -189,6 +190,32 @@ bool FWeaponTraceWallTest::RunTest(const FString& Parameters)
 	Player->GetCombat()->TryActivateOrBuffer(EActionInput::Attack);
 	World.Advance(1.f);
 	TestEqual(TEXT("no damage through the wall"), Target->GetHealth(), 100.f);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FWeaponTraceFloorTest, "Duel.Weapon.HitsTargetStandingOnFloor", MontageTestFlags)
+bool FWeaponTraceFloorTest::RunTest(const FString& Parameters)
+{
+	FCombatTestWorld World;
+	ADuelPlayerCharacter* Player = SpawnPlayer(World);
+
+	// The cube's origin is at its feet, exactly on the floor's surface. The wall check must not
+	// mistake that floor for a wall between the fighters.
+	const float FloorZ = -96.f;
+	AActor* Floor = World.World->SpawnActor<AActor>();
+	UBoxComponent* Box = NewObject<UBoxComponent>(Floor);
+	Box->SetBoxExtent(FVector(2000.f, 2000.f, 50.f));
+	Box->SetCollisionProfileName(TEXT("BlockAll"));
+	Floor->SetRootComponent(Box);
+	Box->RegisterComponent();
+	Floor->SetActorLocation(FVector(0.f, 0.f, FloorZ - 50.f));
+
+	AGreyboxBoss* Boss = World.World->SpawnActor<AGreyboxBoss>(FVector(160.f, 0.f, FloorZ), FRotator(0.f, 180.f, 0.f));
+	const float HealthBefore = Boss->GetCombat()->GetHealth();
+
+	Player->GetCombat()->TryActivateOrBuffer(EActionInput::Attack);
+	World.Advance(0.5f);
+	TestEqual(TEXT("the cube standing on the floor takes the hit"), Boss->GetCombat()->GetHealth(), HealthBefore - 20.f);
 	return true;
 }
 

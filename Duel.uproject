@@ -46,6 +46,10 @@
 		{
 			"Name": "EngineCameras",
 			"Enabled": true
+		},
+		{
+			"Name": "Cascade",
+			"Enabled": true
 		}
 	]
 }

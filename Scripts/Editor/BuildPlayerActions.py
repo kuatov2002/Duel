@@ -1,29 +1,40 @@
-"""Builds the player's placeholder action assets from the mannequin animations.
+"""Builds the player's action assets from the Paragon Greystone animations.
 
 Run inside the editor (Python console or MCP):
     exec(open(r'<repo>/Scripts/Editor/BuildPlayerActions.py', encoding='utf-8').read())
 
-Every timing here is in REAL seconds, as the design document gives them. The clips are fitted
-to those timings, not the other way round:
-  - the clip's own strike moment (measured from the hand's forward reach) is pinned to the
-    middle of the active window;
+Hand tuning is safe. The script only ever ADDS what is missing:
+  - a window (notify) that already exists on a montage is left exactly where it is, whatever
+    the numbers below say; windows are matched by kind (class plus cancel tag) in timeline order;
+  - an action asset that already exists keeps its play rate, start and end times.
+So you can drag windows in the montage editor and re-run this script without losing them.
+To throw hand edits away and regenerate from the numbers below, list the action in REBUILD,
+e.g. REBUILD = {'Attack1'} or REBUILD = {'*'} for everything, in the namespace you exec with.
+The script prints what it kept and where that differs from the document's numbers.
+
+Every timing here is in REAL seconds, as the design document gives them. Clips are fitted to
+those timings, not the other way round:
+  - the clip's own strike moment is measured (the furthest forward reach of the sword tip)
+    and pinned to the middle of the active window;
   - one play rate runs up to the strike, a second one from the strike to the end, switched by
     an AN_SetMontagePlayRate notify;
-  - root motion is scaled to the distance the design allows.
-Re-running replaces every notify on the montages; hand edits to them are lost.
+  - the long return to idle at the end of each clip is cut by the action's end time.
 """
 import unreal
 
 eal = unreal.EditorAssetLibrary
 al = unreal.AnimationLibrary
+ape = unreal.AnimPoseExtensions
 tools = unreal.AssetToolsHelpers.get_asset_tools()
 
-ANIMS = '/Game/Characters/Mannequins/Anims/Unarmed/'
+HERO = '/Game/ParagonGreystone/Characters/Heroes/Greystone/'
+ANIMS = HERO + 'Animations/'
 OUT = '/Game/Duel/Actions'
-# Blend-out lasts this many real seconds whatever the play rate, and the action ends when it
-# starts. The clip is stretched by this much so the action itself lasts what the design says.
+# Blend-out lasts this many real seconds whatever the play rate.
 BLEND_OUT = 0.1
 END = 99.0  # "until the end of the action"
+REBUILD = globals().get('REBUILD', set())
+report = []
 
 
 def tag(name):
@@ -32,85 +43,169 @@ def tag(name):
     return t
 
 
+def rebuild(name):
+    return '*' in REBUILD or name in REBUILD
+
+
 def load_or_create(path, asset_class, factory):
-    """Reuses an existing asset: deleting one that other assets reference fails or leaves holes."""
+    """Returns (asset, created). Existing assets are reused: other assets reference them."""
     if eal.does_asset_exist(path):
-        return eal.load_asset(path)
+        return eal.load_asset(path), False
     folder, name = path.rsplit('/', 1)
-    return tools.create_asset(name, folder, asset_class, factory)
+    return tools.create_asset(name, folder, asset_class, factory), True
+
+
+def measure_strike(sequence, search_from, search_to):
+    """Clip time at which the sword tip reaches furthest forward of the root."""
+    options = unreal.AnimPoseEvaluationOptions()
+    best_time, best_reach = search_from, -1e9
+    steps = 120
+    for i in range(steps + 1):
+        t = search_from + (search_to - search_from) * i / steps
+        pose = ape.get_anim_pose_at_time(sequence, t, options)
+        tip = ape.get_bone_pose(pose, 'sword_top', unreal.AnimPoseSpaces.WORLD).translation
+        root = ape.get_bone_pose(pose, 'root', unreal.AnimPoseSpaces.WORLD).translation
+        if tip.y - root.y > best_reach:
+            best_time, best_reach = t, tip.y - root.y
+    return best_time
 
 
 class Timing:
-    """Maps real seconds since the action started to montage time."""
+    """Maps real seconds since the action started to clip (montage) time."""
 
-    def __init__(self, clip_length, real_total, clip_start=0.0, clip_strike=None, real_strike=None):
-        self.clip_length = clip_length
+    def __init__(self, real_total, clip_start, clip_end, clip_strike=None, real_strike=None):
         self.real_total = real_total
         self.clip_start = clip_start
+        self.clip_end = clip_end
         if clip_strike is None:
             # One rate for the whole clip.
-            self.clip_strike, self.real_strike = clip_length, real_total + BLEND_OUT
+            self.clip_strike, self.real_strike = clip_end, real_total
         else:
             self.clip_strike, self.real_strike = clip_strike, real_strike
         self.rate_before = (self.clip_strike - clip_start) / self.real_strike
-        remaining_real = real_total + BLEND_OUT - self.real_strike
-        self.rate_after = (clip_length - self.clip_strike) / remaining_real if remaining_real > 0 else self.rate_before
+        remaining = real_total - self.real_strike
+        self.rate_after = (clip_end - self.clip_strike) / remaining if remaining > 0 else self.rate_before
 
     def clip_time(self, real):
-        real = min(real, self.real_total + BLEND_OUT)
+        real = min(real, self.real_total)
         if real <= self.real_strike:
             return self.clip_start + real * self.rate_before
         return self.clip_strike + (real - self.real_strike) * self.rate_after
 
 
-def make_montage(name, sequence_path, timing, windows):
+def window_key(notify_class, cancel):
+    return notify_class.static_class().get_name() + (':' + cancel if cancel else '')
+
+
+def existing_windows(montage):
+    """key -> [(start, end), ...] in timeline order, for every combat notify already on the montage."""
+    found = {}
+    for event in al.get_animation_notify_events(montage):
+        start = al.get_anim_notify_event_trigger_time(event)
+        state = event.get_editor_property('notify_state_class')
+        notify = event.get_editor_property('notify')
+        if state:
+            key = state.get_class().get_name()
+            if isinstance(state, unreal.ANS_CancelWindow):
+                key += ':' + state.get_editor_property('cancel_into').export_text().split('"')[1].replace('Window.Cancel.', '')
+            found.setdefault(key, []).append((start, start + al.get_anim_notify_event_duration(event)))
+        elif notify:
+            found.setdefault(notify.get_class().get_name(), []).append((start, start))
+    for spans in found.values():
+        spans.sort()
+    return found
+
+
+def make_montage(name, sequence, timing, windows):
     """windows: (notify class, start s, end s, cancel tag or None), in real seconds."""
-    sequence = eal.load_asset(sequence_path)
     factory = unreal.AnimMontageFactory()
     factory.set_editor_property('source_animation', sequence)
     factory.set_editor_property('target_skeleton', sequence.get_editor_property('skeleton'))
-    montage = load_or_create('%s/AM_%s' % (OUT, name), unreal.AnimMontage, factory)
-    al.remove_all_animation_notify_tracks(montage)
+    # Named after the source clip: a montage cannot change skeleton, so a new clip is a new montage.
+    montage, created = load_or_create('%s/AM_%s' % (OUT, sequence.get_name()), unreal.AnimMontage, factory)
 
-    for prop, seconds in (('blend_in', 0.05), ('blend_out', BLEND_OUT)):
-        blend = montage.get_editor_property(prop)
-        blend.set_editor_property('blend_time', seconds)
-        montage.set_editor_property(prop, blend)
+    if created or rebuild(name):
+        al.remove_all_animation_notify_tracks(montage)
+        for prop, seconds in (('blend_in', 0.05), ('blend_out', BLEND_OUT)):
+            blend = montage.get_editor_property(prop)
+            blend.set_editor_property('blend_time', seconds)
+            montage.set_editor_property(prop, blend)
 
-    for index, (notify_class, start, end, cancel) in enumerate(windows):
-        track = 'W%d' % index
-        al.add_animation_notify_track(montage, track)
-        clip_from, clip_to = timing.clip_time(start), timing.clip_time(end)
-        state = al.add_animation_notify_state_event(montage, track, clip_from, clip_to - clip_from, notify_class)
+    present = existing_windows(montage)
+    tracks = [str(t) for t in al.get_animation_notify_track_names(montage)]
+
+    def track(label):
+        if label not in tracks:
+            al.add_animation_notify_track(montage, label)
+            tracks.append(label)
+        return label
+
+    # A montage may hold several windows of one kind (guard cancel in startup and again in
+    # recovery). They are matched in timeline order: the first wanted one against the first
+    # existing one, and so on. Only the ones beyond what the montage already has are added.
+    wanted = sorted(((window_key(c, cancel), timing.clip_time(start), timing.clip_time(end), c, cancel) for c, start, end, cancel in windows), key=lambda w: (w[0], w[1]))
+    used = {}
+    for key, clip_from, clip_to, notify_class, cancel in wanted:
+        ordinal = used.get(key, 0)
+        used[key] = ordinal + 1
+        kept = present.get(key, [])
+        if ordinal < len(kept):
+            kept_from, kept_to = kept[ordinal]
+            if abs(kept_from - clip_from) > 0.002 or abs(kept_to - clip_to) > 0.002:
+                report.append('%s: kept hand-placed %s at %.3f..%.3f (numbers say %.3f..%.3f)' % (name, key, kept_from, kept_to, clip_from, clip_to))
+            continue
+        state = al.add_animation_notify_state_event(montage, track('%s_%d' % (key.replace(':', '_'), ordinal)), clip_from, clip_to - clip_from, notify_class)
         if cancel:
             state.set_editor_property('cancel_into', tag('Window.Cancel.' + cancel))
 
-    if abs(timing.rate_after - timing.rate_before) > 0.001:
-        al.add_animation_notify_track(montage, 'Rate')
-        notify = al.add_animation_notify_event(montage, 'Rate', timing.clip_strike, unreal.AN_SetMontagePlayRate)
+    if abs(timing.rate_after - timing.rate_before) > 0.001 and 'AN_SetMontagePlayRate' not in present:
+        notify = al.add_animation_notify_event(montage, track('Rate'), timing.clip_strike, unreal.AN_SetMontagePlayRate)
         notify.set_editor_property('rate', timing.rate_after)
 
     eal.save_asset(montage.get_path_name())
     return montage
 
 
-def make_action(name, montage, timing, state_tag, root_motion_scale, damage=0.0):
+def make_action(name, montage, timing, state_tag, damage=0.0, travel_cm=0.0, travel_seconds=0.3, travel_along_input=False):
     factory = unreal.DataAssetFactory()
     factory.set_editor_property('data_asset_class', unreal.ActionData)
-    action = load_or_create('%s/DA_%s' % (OUT, name), unreal.ActionData, factory)
+    action, created = load_or_create('%s/DA_%s' % (OUT, name), unreal.ActionData, factory)
+    if created or rebuild(name):
+        action.set_editor_property('play_rate', timing.rate_before)
+        action.set_editor_property('montage_start_time', timing.clip_start)
+        action.set_editor_property('montage_end_time', timing.clip_end)
+        action.set_editor_property('root_motion_scale', 1.0)
+        action.set_editor_property('travel_distance', travel_cm)
+        action.set_editor_property('travel_duration', travel_seconds)
+        action.set_editor_property('travel_along_input', travel_along_input)
+        hit = action.get_editor_property('hit')
+        hit.set_editor_property('attack_id', name)
+        hit.set_editor_property('damage', damage)
+        action.set_editor_property('hit', hit)
+    else:
+        report.append('%s: kept existing action settings (play rate %.2f)' % (name, action.get_editor_property('play_rate')))
     action.set_editor_property('montage', montage)
-    action.set_editor_property('play_rate', timing.rate_before)
-    action.set_editor_property('montage_start_time', timing.clip_start)
-    action.set_editor_property('root_motion_scale', root_motion_scale)
     action.set_editor_property('state_tag', tag(state_tag))
-    hit = action.get_editor_property('hit')
-    hit.set_editor_property('attack_id', name)
-    hit.set_editor_property('damage', damage)
-    action.set_editor_property('hit', hit)
     return action
 
 
-# Light attack, section 2.2: startup 11 frames, active 4, recovery 20 (at 60 fps).
+def plain_montage(name, clip):
+    """A montage with no windows, for poses and reactions."""
+    sequence = eal.load_asset(ANIMS + clip)
+    factory = unreal.AnimMontageFactory()
+    factory.set_editor_property('source_animation', sequence)
+    factory.set_editor_property('target_skeleton', sequence.get_editor_property('skeleton'))
+    montage, created = load_or_create('%s/AM_%s' % (OUT, name), unreal.AnimMontage, factory)
+    if created:
+        for prop in ('blend_in', 'blend_out'):
+            blend = montage.get_editor_property(prop)
+            blend.set_editor_property('blend_time', 0.1)
+            montage.set_editor_property(prop, blend)
+        eal.save_asset(montage.get_path_name())
+    return montage
+
+
+# ----- Light attack, section 2.2: startup 11 frames, active 4, recovery 20 (at 60 fps).
 STARTUP, ACTIVE, TOTAL = 11 / 60.0, 4 / 60.0, 35 / 60.0
 HIT_END = STARTUP + ACTIVE
 STRIKE = STARTUP + ACTIVE * 0.5
@@ -119,8 +214,8 @@ ATTACK_WINDOWS = [
     (unreal.ANS_HitWindow, STARTUP, HIT_END, None),
     # Cancel table, section 6: guard and dodge at once in startup and in recovery, never on active frames.
     (unreal.ANS_CancelWindow, 0.0, STARTUP, 'Guard'),
-    (unreal.ANS_CancelWindow, 0.0, STARTUP, 'Dodge'),
     (unreal.ANS_CancelWindow, HIT_END, END, 'Guard'),
+    (unreal.ANS_CancelWindow, 0.0, STARTUP, 'Dodge'),
     (unreal.ANS_CancelWindow, HIT_END, END, 'Dodge'),
     (unreal.ANS_CancelWindow, HIT_END, END, 'Jump'),
     (unreal.ANS_CancelWindow, RECOVERY_HALF, END, 'Heal'),
@@ -128,18 +223,18 @@ ATTACK_WINDOWS = [
     (unreal.ANS_BufferOpen, STARTUP, END, None),
     (unreal.ANS_ComboWindow, HIT_END + 0.08, END, None),
 ]
-
-# (clip, clip length, where the clip is entered, the clip's strike moment, root motion in cm).
-# Strike moments and distances were measured from hand_r and root in component space.
+# (clip, where to look for the strike, clip seconds kept after the strike as recovery, lunge in cm).
+# The clips have no root motion, so the step into the target is added in code during the startup.
+# The third slash is wide and reaches about 50 cm less than the first two: it lunges further,
+# so that a combo started at the edge of range does not whiff on its last hit.
 ATTACK_CLIPS = [
-    ('Attack/MM_Attack_01', 1.0, 0.0, 0.40, 151.0),
-    ('Attack/MM_Attack_02', 1.0, 0.0, 0.40, 90.0),
-    ('Attack/MM_Attack_03', 1.667, 0.5, 1.00, 216.0),
+    ('Attack_PrimaryA', (0.25, 0.60), 0.35, 40.0),
+    ('Attack_PrimaryB', (0.25, 0.60), 0.35, 40.0),
+    ('Attack_PrimaryC', (0.45, 0.85), 0.35, 90.0),
 ]
-ATTACK_ADVANCE_CM = 90.0  # how far one attack may carry the player forward
 
-# Step, section 2.5: 0.45 s, 300 cm, i-frames on frames 2 to 10, follow-ups per the cancel table.
-STEP_SECONDS, STEP_CLIP_LENGTH, STEP_CLIP_CM, STEP_CM = 0.45, 0.967, 875.0, 300.0
+# ----- Step, section 2.5: 0.45 s, 300 cm, i-frames on frames 2 to 10.
+STEP_SECONDS, STEP_CM = 0.45, 300.0
 STEP_WINDOWS = [
     (unreal.ANS_IFrames, 2 / 60.0, 10 / 60.0, None),
     (unreal.ANS_BufferOpen, 0.05, END, None),
@@ -147,35 +242,73 @@ STEP_WINDOWS = [
     (unreal.ANS_CancelWindow, 0.30, END, 'Attack'),
     (unreal.ANS_CancelWindow, 0.35, END, 'Dodge'),
 ]
+# Greystone has no dodge. The first 0.9 s of his directional jog starts stand in for the four steps.
+STEP_CLIPS = [('Fwd', 'Jog_Fwd_Start'), ('Bwd', 'Jog_Bwd_Start'), ('Left', 'Jog_Left_Start'), ('Right', 'Jog_Right_Start')]
+STEP_CLIP_SECONDS = 0.9
+
 
 actions = []
-for number, (clip, length, clip_start, clip_strike, clip_cm) in enumerate(ATTACK_CLIPS, start=1):
-    timing = Timing(length, TOTAL, clip_start, clip_strike, STRIKE)
-    montage = make_montage('Attack%d' % number, ANIMS + clip, timing, ATTACK_WINDOWS)
-    scale = min(1.0, ATTACK_ADVANCE_CM / clip_cm)
-    actions.append(make_action('Attack%d' % number, montage, timing, 'State.Attacking', scale, damage=20.0))
+for number, (clip, search, recovery_clip, lunge_cm) in enumerate(ATTACK_CLIPS, start=1):
+    name = 'Attack%d' % number
+    sequence = eal.load_asset(ANIMS + clip)
+    clip_strike = measure_strike(sequence, search[0], search[1])
+    timing = Timing(TOTAL, 0.0, clip_strike + recovery_clip, clip_strike, STRIKE)
+    montage = make_montage(name, sequence, timing, ATTACK_WINDOWS)
+    actions.append(make_action(name, montage, timing, 'State.Attacking', damage=20.0, travel_cm=lunge_cm, travel_seconds=STARTUP))
+    report.append('%s: clip strike at %.3f s, rates %.2f then %.2f' % (name, clip_strike, timing.rate_before, timing.rate_after))
 actions[0].set_editor_property('combo_next', actions[1])
 actions[1].set_editor_property('combo_next', actions[2])
 
-step_timing = Timing(STEP_CLIP_LENGTH, STEP_SECONDS)
-step_montage = make_montage('Step', ANIMS + 'Jump/MM_Dash', step_timing, STEP_WINDOWS)
-step = make_action('Step', step_montage, step_timing, 'State.Dodging', STEP_CM / STEP_CLIP_CM)
+steps = []
+for suffix, clip in STEP_CLIPS:
+    name = 'Step' + suffix
+    timing = Timing(STEP_SECONDS, 0.0, STEP_CLIP_SECONDS)
+    montage = make_montage(name, eal.load_asset(ANIMS + clip), timing, STEP_WINDOWS)
+    steps.append(make_action(name, montage, timing, 'State.Dodging', travel_cm=STEP_CM, travel_seconds=STEP_SECONDS, travel_along_input=True))
+steps[0].set_editor_property('directional_variants', steps)
 
-for action in actions + [step]:
+for action in actions + steps:
     eal.save_asset(action.get_path_name())
 
+# ----- Player data: body, weapon sockets, reactions, feedback from the installed packs.
 player = eal.load_asset('/Game/Duel/Data/DA_Player')
-player.set_editor_property('body_mesh', eal.load_asset('/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple'))
-player.set_editor_property('anim_class', unreal.load_object(None, '/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed.ABP_Unarmed_C'))
-# The mannequin clips are punches. hand_r's X axis runs back along the forearm, so a blade along
-# -X points where the fist goes: the placeholder weapon stabs forward at the strike.
-player.set_editor_property('blade_tip', unreal.Vector(-70.0, 0.0, 0.0))
-player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], unreal.ActionInput.DODGE: step})
-eal.save_asset('/Game/Duel/Data/DA_Player')
+player.set_editor_property('body_mesh', eal.load_asset(HERO + 'Meshes/Greystone'))
+player.set_editor_property('anim_class', unreal.load_object(None, HERO + 'Greystone_AnimBlueprint.Greystone_AnimBlueprint_C'))
+player.set_editor_property('weapon_base_socket', 'WeaponBase')
+player.set_editor_property('weapon_mid_socket', 'WeaponMid')
+player.set_editor_property('weapon_tip_socket', 'WeaponTip')
+player.set_editor_property('actions', {unreal.ActionInput.ATTACK: actions[0], unreal.ActionInput.DODGE: steps[0]})
+# No guard stance in the pack: his one-frame targeting pose is held instead.
+player.set_editor_property('guard_montage', plain_montage('GuardPose', 'RMB_Targeting'))
+player.set_editor_property('deflect_montage', plain_montage('DeflectReact', 'Deflect_InPlace'))
+player.set_editor_property('hit_react_montage', plain_montage('HitReact', 'HitReact_Front'))
+
+SWORD = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
+FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'
+OUTCOME = unreal.HitOutcome
+FEEDBACK = {
+    # outcome: (sound, particles). The hit sound stays the generated one: the pack has no flesh hit.
+    OUTCOME.PERFECT_DEFLECT: (SWORD + 'Sword_Attack_1_Cue', FX + 'P_Greystone_Primary_Sparks'),
+    OUTCOME.LATE_DEFLECT: (SWORD + 'Sword_Attack_Short_1_Cue', FX + 'P_Greystone_Primary_Sparks'),
+    OUTCOME.GUARD: (SWORD + 'Sword_Attack_Short_2_Cue', None),
+    OUTCOME.HIT: (None, FX + 'P_Greystone_Primary_Impact'),
+}
+for asset_path in ('/Game/Duel/Data/DA_Player', '/Game/Duel/Data/DA_Boss'):
+    data = eal.load_asset(asset_path)
+    feedback = data.get_editor_property('feedback')
+    for outcome, (sound, particles) in FEEDBACK.items():
+        entry = feedback[outcome]
+        if sound and eal.does_asset_exist(sound):
+            entry.set_editor_property('sound', eal.load_asset(sound))
+        if particles and eal.does_asset_exist(particles):
+            entry.set_editor_property('particles', eal.load_asset(particles))
+        feedback[outcome] = entry
+    data.set_editor_property('feedback', feedback)
+    eal.save_asset(asset_path)
 
 # A hit on the boss's body costs it 2 posture (section 3).
 boss = eal.load_asset('/Game/Duel/Data/DA_Boss')
 boss.set_editor_property('posture_on_hit', 2.0)
 eal.save_asset('/Game/Duel/Data/DA_Boss')
 
-result = 'attack rates: ' + ', '.join('%.2f' % a.get_editor_property('play_rate') for a in actions) + '; step rate %.2f' % step_timing.rate_before
+result = '\n'.join(report)

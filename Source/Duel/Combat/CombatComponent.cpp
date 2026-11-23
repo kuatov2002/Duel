@@ -4,6 +4,10 @@
 #include "Combat/ActionData.h"
 #include "Combat/CombatNotifies.h"
 #include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "GameFramework/RootMotionSource.h"
+#include "CascadeFunctionLibrary.h"
+#include "Particles/ParticleSystem.h"
 #include "Combat/CombatantData.h"
 #include "Combat/CombatDebug.h"
 #include "Combat/DuelGameplayTags.h"
@@ -98,8 +102,39 @@ float UCombatComponent::GetNextPerfectWindow() const
 	return FMath::Max(D.MinPerfectWindow, D.PerfectWindow - GetNextSpamCount() * D.SpamPenaltyPerPress);
 }
 
+UAnimInstance* UCombatComponent::GetAnimInstance() const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	return (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr;
+}
+
+void UCombatComponent::PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame)
+{
+	UAnimInstance* Anim = GetAnimInstance();
+	if (!Montage || !Anim || CurrentAction)
+	{
+		return;
+	}
+	Anim->Montage_Play(Montage);
+	if (bHoldFirstFrame)
+	{
+		Anim->Montage_Pause(Montage);
+	}
+}
+
 void UCombatComponent::SetGuarding(bool bGuarding)
 {
+	if (bGuarding != bGuardHeld)
+	{
+		if (bGuarding)
+		{
+			PlayReaction(GetData().GuardMontage, true);
+		}
+		else if (UAnimInstance* Anim = GetAnimInstance())
+		{
+			Anim->Montage_Stop(0.15f, GetData().GuardMontage);
+		}
+	}
 	bGuardHeld = bGuarding;
 	if (bGuarding)
 	{
@@ -261,6 +296,15 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		break;
 	}
 
+	if (Result.Outcome == EHitOutcome::PerfectDeflect || Result.Outcome == EHitOutcome::LateDeflect)
+	{
+		PlayReaction(D.DeflectMontage);
+	}
+	else if (Result.Outcome == EHitOutcome::Hit)
+	{
+		PlayReaction(D.HitReactMontage);
+	}
+
 	if (DuelDebug::GodMode())
 	{
 		const APawn* OwnerPawn = Cast<APawn>(GetOwner());
@@ -346,6 +390,10 @@ void UCombatComponent::ApplyHitstop(float Seconds)
 void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other, const FVector& Location)
 {
 	AOutcomeFlash::Spawn(GetWorld(), Location, Feedback.FlashColor, Feedback.FlashSize * DuelDebug::FlashScale());
+	if (Feedback.Particles)
+	{
+		UCascadeFunctionLibrary::SpawnEmitterAtLocation(this, Feedback.Particles, Location);
+	}
 
 	ApplyHitstop(Feedback.Hitstop);
 	if (Other)
@@ -540,6 +588,24 @@ bool UCombatComponent::Execute(EActionInput Input, const FVector2D& Direction)
 	{
 		return false;
 	}
+	if (Next->DirectionalVariants.Num() == 4)
+	{
+		// Same rule StartAction uses for the direction itself: the stick now, if it is tilted.
+		const FVector2D Chosen = MoveIntent.Size() > GetData().DodgeRedirectThreshold ? MoveIntent : Direction;
+		int32 Variant = 0; // forward, also for a neutral stick
+		if (FMath::Abs(Chosen.X) > FMath::Abs(Chosen.Y))
+		{
+			Variant = Chosen.X < 0.f ? 2 : 3;
+		}
+		else if (Chosen.Y < 0.f)
+		{
+			Variant = 1;
+		}
+		if (Next->DirectionalVariants[Variant])
+		{
+			Next = Next->DirectionalVariants[Variant];
+		}
+	}
 	StartAction(Next, Direction);
 	return true;
 }
@@ -591,6 +657,25 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 		EndDelegate.BindUObject(this, &UCombatComponent::HandleMontageEnded);
 		Anim->Montage_SetBlendingOutDelegate(EndDelegate, Action->Montage);
 	}
+	if (Character && Action->TravelDistance > 0.f)
+	{
+		// The clip stays in place; the capsule is pushed at constant speed in the chosen direction.
+		const float Yaw = Character->GetController() ? Character->GetControlRotation().Yaw : Character->GetActorRotation().Yaw;
+		const FVector2D Stick = (!Action->bTravelAlongInput || ActionDirection.IsNearlyZero()) ? FVector2D(0.f, 1.f) : ActionDirection.GetSafeNormal();
+		const FRotationMatrix Basis(FRotator(0.f, Yaw, 0.f));
+		const FVector WorldDirection = Basis.GetUnitAxis(EAxis::X) * Stick.Y + Basis.GetUnitAxis(EAxis::Y) * Stick.X;
+
+		const TSharedPtr<FRootMotionSource_ConstantForce> Travel = MakeShared<FRootMotionSource_ConstantForce>();
+		Travel->InstanceName = TEXT("ActionTravel");
+		Travel->AccumulateMode = ERootMotionAccumulateMode::Override;
+		Travel->Priority = 5;
+		Travel->Force = WorldDirection * (Action->TravelDistance / Action->TravelDuration);
+		Travel->Duration = Action->TravelDuration;
+		Travel->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
+		Travel->FinishVelocityParams.SetVelocity = FVector::ZeroVector;
+		Character->GetCharacterMovement()->ApplyRootMotionSource(Travel);
+	}
+
 	OnActionStarted.Broadcast(Action);
 	// Windows that start at the first frame (cancel into guard, for one) are open at once.
 	RefreshWindows();
@@ -612,6 +697,14 @@ void UCombatComponent::RefreshWindows()
 	{
 		Anim->Montage_SetPlayRate(Action->Montage, MontageRateChanges[NextRateChange].Rate);
 		++NextRateChange;
+	}
+
+	if (Action->MontageEndTime > 0.f && Position >= Action->MontageEndTime)
+	{
+		// The rest of the clip is a slow return to idle that the design does not wait for.
+		Anim->Montage_Stop(Action->Montage->BlendOut.GetBlendTime(), Action->Montage);
+		EndAction();
+		return;
 	}
 
 	TrackingRate = 0.f;
@@ -667,6 +760,7 @@ void UCombatComponent::ClearActionState()
 	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
 	{
 		Character->SetAnimRootMotionTranslationScale(1.f);
+		Character->GetCharacterMovement()->RemoveRootMotionSource(TEXT("ActionTravel"));
 	}
 }
 

@@ -72,3 +72,8 @@ Plugins/**/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+# Third-party Fab packs: installed locally, not redistributed (see CREDITS.md for how to get them)
+Content/ParagonGreystone/
+Content/RealisticSwordSoundEffects/
+Content/Sparks_Embers/

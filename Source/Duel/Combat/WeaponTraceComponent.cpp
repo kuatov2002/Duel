@@ -10,6 +10,7 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "DrawDebugHelpers.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/SkeletalMeshSocket.h"
 #include "Engine/World.h"
 
 UWeaponTraceComponent::UWeaponTraceComponent()
@@ -55,31 +56,24 @@ void UWeaponTraceComponent::BeginAction(const UAnimMontage* Montage)
 	}
 }
 
-bool UWeaponTraceComponent::EvaluateWeaponBone(const UAnimMontage* Montage, float MontageTime, FTransform& OutComponentSpace) const
+bool UWeaponTraceComponent::EvaluateSocket(const UAnimSequence& Sequence, const FAnimExtractContext& Context, FName SocketOrBone, FVector& OutPoint) const
 {
-	const USkeletalMesh* MeshAsset = Mesh->GetSkeletalMeshAsset();
-	if (!MeshAsset || Montage->SlotAnimTracks.Num() == 0)
+	FName BoneName = SocketOrBone;
+	FTransform Result = FTransform::Identity;
+	if (const USkeletalMeshSocket* Socket = Mesh->GetSocketByName(SocketOrBone))
 	{
-		return false;
-	}
-	const FAnimSegment* Segment = Montage->SlotAnimTracks[0].AnimTrack.GetSegmentAtTime(MontageTime);
-	const UAnimSequence* Sequence = Segment ? Cast<UAnimSequence>(Segment->GetAnimReference()) : nullptr;
-	const USkeleton* Skeleton = Sequence ? Sequence->GetSkeleton() : nullptr;
-	if (!Skeleton)
-	{
-		return false;
+		BoneName = Socket->BoneName;
+		Result = Socket->GetSocketLocalTransform();
 	}
 
-	const FReferenceSkeleton& Bones = Skeleton->GetReferenceSkeleton();
-	int32 BoneIndex = Bones.FindBoneIndex(SocketName);
+	const FReferenceSkeleton& Bones = Sequence.GetSkeleton()->GetReferenceSkeleton();
+	int32 BoneIndex = Bones.FindBoneIndex(BoneName);
 	if (BoneIndex == INDEX_NONE)
 	{
 		return false;
 	}
 
-	// Walk from the weapon bone up to the root, composing local transforms into component space.
-	const FAnimExtractContext Context(static_cast<double>(Segment->ConvertTrackPosToAnimPos(MontageTime)));
-	FTransform Result = FTransform::Identity;
+	// Walk from the socket's bone up to the root, composing local transforms into component space.
 	for (; BoneIndex != INDEX_NONE; BoneIndex = Bones.GetParentIndex(BoneIndex))
 	{
 		FTransform Local;
@@ -91,12 +85,30 @@ bool UWeaponTraceComponent::EvaluateWeaponBone(const UAnimMontage* Montage, floa
 		}
 		else
 		{
-			Sequence->GetBoneTransform(Local, FSkeletonPoseBoneIndex(BoneIndex), Context, false);
+			Sequence.GetBoneTransform(Local, FSkeletonPoseBoneIndex(BoneIndex), Context, false);
 		}
 		Result = Result * Local;
 	}
-	OutComponentSpace = Result;
+	OutPoint = Result.GetLocation();
 	return true;
+}
+
+bool UWeaponTraceComponent::EvaluateBlade(const UAnimMontage* Montage, float MontageTime, FVector OutPoints[3]) const
+{
+	if (Montage->SlotAnimTracks.Num() == 0)
+	{
+		return false;
+	}
+	const FAnimSegment* Segment = Montage->SlotAnimTracks[0].AnimTrack.GetSegmentAtTime(MontageTime);
+	const UAnimSequence* Sequence = Segment ? Cast<UAnimSequence>(Segment->GetAnimReference()) : nullptr;
+	if (!Sequence || !Sequence->GetSkeleton())
+	{
+		return false;
+	}
+	const FAnimExtractContext Context(static_cast<double>(Segment->ConvertTrackPosToAnimPos(MontageTime)));
+	return EvaluateSocket(*Sequence, Context, BaseSocket, OutPoints[0])
+		&& EvaluateSocket(*Sequence, Context, MidSocket, OutPoints[1])
+		&& EvaluateSocket(*Sequence, Context, TipSocket, OutPoints[2]);
 }
 
 void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -120,7 +132,6 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 		const UWorld* World = GetWorld();
 		const double FrameSeconds = World->GetDeltaSeconds();
 		const double FrameStartTime = World->GetTimeSeconds() - FrameSeconds;
-		const FVector BladePoints[3] = { BladeBase, (BladeBase + BladeTip) * 0.5f, BladeTip };
 
 		for (FHitWindow& Window : HitWindows)
 		{
@@ -133,28 +144,29 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 				{
 					break;
 				}
-				FTransform Bone;
-				if (!EvaluateWeaponBone(Montage, SampleTime, Bone))
+				FVector Blade[3];
+				if (!EvaluateBlade(Montage, SampleTime, Blade))
 				{
 					// No animation data to sample: fall back to the rendered pose at the end of the frame.
-					Bone = Mesh->GetSocketTransform(SocketName, RTS_Component);
+					Blade[0] = Mesh->GetSocketTransform(BaseSocket, RTS_Component).GetLocation();
+					Blade[1] = Mesh->GetSocketTransform(MidSocket, RTS_Component).GetLocation();
+					Blade[2] = Mesh->GetSocketTransform(TipSocket, RTS_Component).GetLocation();
 				}
 
 				// Where inside this frame the montage was at the sample. The body may have moved
-				// during the frame (root motion), so its transform is interpolated to that moment.
-				const float Fraction = FMath::Clamp((SampleTime - PreviousPosition) / Span, 0.f, 1.f);
+				// during the frame, so its transform is interpolated to that moment.
 				// Slerp rather than FTransform::Blend, which lerps raw quaternions and misbehaves
 				// when two frames of the same rotation have opposite quaternion signs.
+				const float Fraction = FMath::Clamp((SampleTime - PreviousPosition) / Span, 0.f, 1.f);
 				const FTransform Body(
 					FQuat::Slerp(PreviousComponentToWorld.GetRotation(), ComponentToWorld.GetRotation(), Fraction),
 					FMath::Lerp(PreviousComponentToWorld.GetLocation(), ComponentToWorld.GetLocation(), Fraction),
 					ComponentToWorld.GetScale3D());
-				const FTransform BoneWorld = Bone * Body;
 
 				FVector Points[3];
 				for (int32 Index = 0; Index < 3; ++Index)
 				{
-					Points[Index] = BoneWorld.TransformPosition(BladePoints[Index]);
+					Points[Index] = Body.TransformPosition(Blade[Index]);
 				}
 
 				if (Window.NextSample == 0)
@@ -201,7 +213,7 @@ void UWeaponTraceComponent::SweepSegment(const FVector From[3], const FVector To
 		World->SweepMultiByChannel(Hits, From[Index], End, FQuat::Identity, ECC_Weapon, Sphere, Params);
 		for (const FHitResult& Hit : Hits)
 		{
-			TryHit(Hit.GetActor(), HitTime);
+			TryHit(Hit, HitTime);
 		}
 		if (bDraw)
 		{
@@ -210,8 +222,9 @@ void UWeaponTraceComponent::SweepSegment(const FVector From[3], const FVector To
 	}
 }
 
-bool UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
+bool UWeaponTraceComponent::TryHit(const FHitResult& Hit, double HitTime)
 {
+	AActor* Target = Hit.GetActor();
 	UCombatComponent* TargetCombat = Target ? Target->FindComponentByClass<UCombatComponent>() : nullptr;
 	const UCombatComponent* OwnerCombat = GetOwner()->FindComponentByClass<UCombatComponent>();
 	const UActionData* Action = OwnerCombat ? OwnerCombat->GetCurrentAction() : nullptr;
@@ -225,7 +238,10 @@ bool UWeaponTraceComponent::TryHit(AActor* Target, double HitTime)
 	FHitResult Wall;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponLineOfSight), false, GetOwner());
 	Params.AddIgnoredActor(Target);
-	if (GetWorld()->LineTraceSingleByChannel(Wall, GetOwner()->GetActorLocation(), Target->GetActorLocation(), ECC_Visibility, Params))
+	// Aimed at the middle of the hurtbox that was touched. An actor's origin is often at its
+	// feet, exactly on the floor, where the ray would report the floor as a wall.
+	const FVector TargetPoint = Hit.GetComponent() ? Hit.GetComponent()->Bounds.Origin : Target->GetActorLocation();
+	if (GetWorld()->LineTraceSingleByChannel(Wall, GetOwner()->GetActorLocation(), TargetPoint, ECC_Visibility, Params))
 	{
 		return false;
 	}

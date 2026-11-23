@@ -34,6 +34,31 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0))
 	float RootMotionScale = 1.f;
 
+	/** Montage time at which the action ends, to cut a clip's long return to idle. 0 = when the montage ends. */
+	UPROPERTY(EditAnywhere, Category = "Action", meta = (ClampMin = 0, Units = "s"))
+	float MontageEndTime = 0.f;
+
+	/**
+	 * Distance the action carries the fighter in its chosen direction, for clips with no root
+	 * motion of their own. Covered at constant speed over TravelDuration.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Action|Travel", meta = (ClampMin = 0, Units = "cm"))
+	float TravelDistance = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Action|Travel", meta = (ClampMin = 0.01, Units = "s"))
+	float TravelDuration = 0.3f;
+
+	/** True: travel where the stick points (steps). False: travel where the fighter faces (the lunge of an attack). */
+	UPROPERTY(EditAnywhere, Category = "Action|Travel")
+	bool bTravelAlongInput = false;
+
+	/**
+	 * Optional: four versions of this action for forward, back, left and right, in that order.
+	 * The one matching the chosen direction is started instead of this action.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Action|Travel")
+	TArray<TObjectPtr<UActionData>> DirectionalVariants;
+
 	/** State tag held for the whole action, e.g. State.Attacking. */
 	UPROPERTY(EditAnywhere, Category = "Action", meta = (Categories = "State"))
 	FGameplayTag StateTag;

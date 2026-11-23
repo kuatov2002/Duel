@@ -15,6 +15,7 @@ public class Duel : ModuleRules
 			"GameplayTags",
 			"DeveloperSettings",
 			"EngineCameras",
+			"CascadeRuntime",
 			"AIModule",
 			"StateTreeModule",
 			"GameplayStateTreeModule",

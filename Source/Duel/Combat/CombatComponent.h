@@ -166,6 +166,9 @@ private:
 	void DrainBuffer();
 	void ClearActionState();
 	void HandleMontageEnded(UAnimMontage* Montage, bool bInterrupted);
+	class UAnimInstance* GetAnimInstance() const;
+	/** Plays a pose or reaction that is not an action. Skipped while an action is running. */
+	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
 
 	UPROPERTY()
 	TObjectPtr<const UActionData> CurrentAction;

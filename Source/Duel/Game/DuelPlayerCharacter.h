@@ -51,9 +51,5 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UCameraComponent> Camera;
 
-	/** Placeholder blade so the traced volume is visible. */
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> WeaponMesh;
-
 	FTransform SpawnTransform;
 };

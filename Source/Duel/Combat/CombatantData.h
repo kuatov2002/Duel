@@ -7,6 +7,7 @@
 
 class UActionData;
 class UAnimInstance;
+class UAnimMontage;
 class UCurveFloat;
 class USkeletalMesh;
 
@@ -30,19 +31,32 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body")
 	TSubclassOf<UAnimInstance> AnimClass;
 
-	/** Socket or bone the weapon is held in. */
+	/** Sockets (or bones) along the blade, used by the weapon trace. */
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
-	FName WeaponSocket = TEXT("hand_r");
-
-	/** Blade start and end in the socket's space, cm. */
-	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
-	FVector BladeBase = FVector::ZeroVector;
+	FName WeaponBaseSocket = TEXT("WeaponBase");
 
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
-	FVector BladeTip = FVector(0.f, 0.f, 90.f);
+	FName WeaponMidSocket = TEXT("WeaponMid");
+
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	FName WeaponTipSocket = TEXT("WeaponTip");
 
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon", meta = (ClampMin = 1, Units = "cm"))
 	float WeaponTraceRadius = 12.f;
+
+	// --- Poses and reactions that are not actions: they never lock input. ---
+
+	/** Held on its first frame while guarding. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> GuardMontage;
+
+	/** Played on a perfect or late deflect. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> DeflectMontage;
+
+	/** Played when a hit lands. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> HitReactMontage;
 
 	// --- Actions (sections 2 and 6) ---
 

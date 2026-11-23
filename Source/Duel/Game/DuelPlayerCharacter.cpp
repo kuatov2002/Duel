@@ -61,13 +61,6 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Cube(TEXT("/Engine/BasicShapes/Cube.Cube"));
-	static ConstructorHelpers::FObjectFinder<UMaterialInterface> ShapeMaterial(TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
-	WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
-	WeaponMesh->SetupAttachment(GetMesh());
-	WeaponMesh->SetStaticMesh(Cube.Object);
-	WeaponMesh->SetMaterial(0, ShapeMaterial.Object);
-	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 void ADuelPlayerCharacter::BeginPlay()
@@ -87,17 +80,10 @@ void ADuelPlayerCharacter::BeginPlay()
 	// Windows are read from the montage position, so combat ticks after the mesh has advanced it.
 	Combat->AddTickPrerequisiteComponent(GetMesh());
 	WeaponTrace->SetMesh(GetMesh());
-	WeaponTrace->SocketName = Data.WeaponSocket;
-	WeaponTrace->BladeBase = Data.BladeBase;
-	WeaponTrace->BladeTip = Data.BladeTip;
+	WeaponTrace->BaseSocket = Data.WeaponBaseSocket;
+	WeaponTrace->MidSocket = Data.WeaponMidSocket;
+	WeaponTrace->TipSocket = Data.WeaponTipSocket;
 	WeaponTrace->Radius = Data.WeaponTraceRadius;
-
-	// The placeholder blade is a stretched cube laid exactly along the traced segment.
-	const FVector Blade = Data.BladeTip - Data.BladeBase;
-	WeaponMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Data.WeaponSocket);
-	WeaponMesh->SetRelativeLocationAndRotation((Data.BladeBase + Data.BladeTip) * 0.5f, FRotationMatrix::MakeFromZ(Blade).Rotator());
-	WeaponMesh->SetRelativeScale3D(FVector(0.04f, 0.08f, Blade.Size() / 100.f));
-	WeaponMesh->CreateAndSetMaterialInstanceDynamic(0)->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.9f, 0.9f, 0.95f));
 
 	Super::BeginPlay();
 

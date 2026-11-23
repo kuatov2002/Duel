@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "CombatTypes.generated.h"
 
+class UParticleSystem;
 class USoundBase;
 
 /** Result of one incoming hit, in the order ResolveIncomingHit checks them. */
@@ -120,6 +121,10 @@ struct FOutcomeFeedback
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
 	TObjectPtr<USoundBase> Sound;
+
+	/** Particle effect at the point of contact, e.g. sparks. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
+	TObjectPtr<UParticleSystem> Particles;
 
 	/** Flash at the point of contact. Outcomes must differ by colour and by size (colour-blind safe). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")

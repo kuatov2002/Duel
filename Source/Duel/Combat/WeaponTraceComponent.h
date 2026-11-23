@@ -5,7 +5,9 @@
 #include "WeaponTraceComponent.generated.h"
 
 class UAnimMontage;
+class UAnimSequence;
 class USkeletalMeshComponent;
+struct FAnimExtractContext;
 
 /** Trace channel for weapons. Declared in Config/DefaultEngine.ini; hurtboxes block it. */
 #define ECC_Weapon ECC_GameTraceChannel1
@@ -16,8 +18,9 @@ class USkeletalMeshComponent;
  * A fast swing lasts 50 ms: at 30 fps that is a frame and a half, and no interpolation between
  * two rendered poses can recover the arc. So the blade is not read from the rendered pose at
  * all. Each hit window is cut into a fixed grid of montage times, and for every grid point the
- * weapon bone is evaluated straight from the animation. The grid is the same at any frame
- * rate; a frame simply processes however many grid points the montage crossed during it.
+ * three blade sockets (Base, Mid, Tip) are evaluated straight from the animation. The grid is
+ * the same at any frame rate; a frame simply processes however many grid points the montage
+ * crossed during it.
  *
  * What this gives:
  *  - the same blade path, and so the same hits, at 30, 60 and 144 fps;
@@ -38,17 +41,15 @@ public:
 
 	void SetMesh(USkeletalMeshComponent* InMesh);
 
-	/** Bone the blade is attached to. */
+	/** Sockets (or bones) along the blade: where it starts above the guard, its middle, its point. */
 	UPROPERTY(EditAnywhere, Category = "Weapon")
-	FName SocketName = TEXT("hand_r");
+	FName BaseSocket = TEXT("WeaponBase");
 
-	/** Blade start (Base) in the bone's space, cm. */
 	UPROPERTY(EditAnywhere, Category = "Weapon")
-	FVector BladeBase = FVector::ZeroVector;
+	FName MidSocket = TEXT("WeaponMid");
 
-	/** Blade end (Tip) in the bone's space, cm. Mid is halfway. */
 	UPROPERTY(EditAnywhere, Category = "Weapon")
-	FVector BladeTip = FVector(0.f, 0.f, 90.f);
+	FName TipSocket = TEXT("WeaponTip");
 
 	UPROPERTY(EditAnywhere, Category = "Weapon", meta = (ClampMin = 1, Units = "cm"))
 	float Radius = 12.f;
@@ -76,10 +77,12 @@ private:
 		FVector LastPoints[3];
 	};
 
-	/** The weapon bone in component space at a montage time, straight from the animation. */
-	bool EvaluateWeaponBone(const UAnimMontage* Montage, float MontageTime, FTransform& OutComponentSpace) const;
+	/** Base, Mid and Tip in component space at a montage time, straight from the animation. */
+	bool EvaluateBlade(const UAnimMontage* Montage, float MontageTime, FVector OutPoints[3]) const;
+	/** One socket or bone in component space, by walking the bone chain of the sequence. */
+	bool EvaluateSocket(const UAnimSequence& Sequence, const FAnimExtractContext& Context, FName SocketOrBone, FVector& OutPoint) const;
 	void SweepSegment(const FVector From[3], const FVector To[3], double HitTime);
-	bool TryHit(AActor* Target, double HitTime);
+	bool TryHit(const FHitResult& Hit, double HitTime);
 
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> Mesh;
