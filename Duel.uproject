@@ -42,6 +42,10 @@
 		{
 			"Name": "AllToolsets",
 			"Enabled": true
+		},
+		{
+			"Name": "EngineCameras",
+			"Enabled": true
 		}
 	]
 }

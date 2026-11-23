@@ -1,0 +1,30 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Engine/DeveloperSettings.h"
+#include "DuelSettings.generated.h"
+
+class UCombatantData;
+class UDuelInputConfig;
+
+/**
+ * Project-level pointers to the data assets the C++ classes use. Stored in DefaultGame.ini so
+ * swapping an asset is a text diff and needs no Blueprint subclass (Docs/DECISIONS.md, D3).
+ */
+UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "Duel"))
+class DUEL_API UDuelSettings : public UDeveloperSettings
+{
+	GENERATED_BODY()
+
+public:
+	static const UDuelSettings& Get() { return *GetDefault<UDuelSettings>(); }
+
+	UPROPERTY(Config, EditAnywhere, Category = "Data")
+	TSoftObjectPtr<UCombatantData> PlayerData;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Data")
+	TSoftObjectPtr<UCombatantData> BossData;
+
+	UPROPERTY(Config, EditAnywhere, Category = "Data")
+	TSoftObjectPtr<UDuelInputConfig> InputConfig;
+};
