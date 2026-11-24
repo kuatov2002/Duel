@@ -73,7 +73,7 @@ public:
 
 	// REFERENCE_SPEC, A: the flick peaks 60-90 ms after the press and is over in 200-300 ms.
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))
-	float FlickPeakSeconds = 0.075f;
+	float FlickPeakSeconds = 0.068f;
 
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "deg"))
 	float FlickDegrees = 14.f;
@@ -87,7 +87,7 @@ public:
 
 	/** 1 = comes back without overshoot; lower rings like a spring. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (ClampMin = 0.1, ClampMax = 1.5))
-	float DampingRatio = 0.8f;
+	float DampingRatio = 0.7f;
 
 	/** The turn that lays blade on blade springs back with this time constant. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))

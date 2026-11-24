@@ -26,7 +26,7 @@ def dist2(a, b):
     return math.hypot(a[0] - b[0], a[1] - b[1])
 
 
-def foot_slide(frames):
+def foot_slide(frames, who='p'):
     """Do the feet pedal as fast as the body travels? For every direction the player moves in
     (relative to the body), the planted foot's drift along the heading as a share of the body's
     travel: 0% is a foot nailed to the floor, +10% a foot dragged forward (pedalling 10% too
@@ -34,26 +34,26 @@ def foot_slide(frames):
     it gets during the stride around that frame (0.4 s either side). Locomotion only: an action
     moves the body by root motion."""
     span = 24
-    top = max(f(r, 'p_speed') for r in frames)
-    heights = {foot: [f(r, 'p_foot%s_z' % foot) for r in frames] for foot in 'lr'}
+    top = max(f(r, who + '_speed') for r in frames)
+    heights = {foot: [f(r, who + '_foot%s_z' % foot) for r in frames] for foot in 'lr'}
     lows = {foot: [min(heights[foot][max(0, i - span):i + span + 1]) for i in range(len(frames))] for foot in 'lr'}
     samples = {}
     for i in range(len(frames) - 1):
         a, b = frames[i], frames[i + 1]
-        if a['p_action'] != '-' or f(a, 'p_speed') < 20:
+        if a[who + '_action'] != '-' or f(a, who + '_speed') < 20:
             continue
-        dx, dy = f(b, 'p_x') - f(a, 'p_x'), f(b, 'p_y') - f(a, 'p_y')
+        dx, dy = f(b, who + '_x') - f(a, who + '_x'), f(b, who + '_y') - f(a, who + '_y')
         body = math.hypot(dx, dy)
         if body < 0.5:
             continue
         ux, uy = dx / body, dy / body
-        yaw = math.radians(f(a, 'p_yaw'))
+        yaw = math.radians(f(a, who + '_yaw'))
         ahead, right = ux * math.cos(yaw) + uy * math.sin(yaw), -ux * math.sin(yaw) + uy * math.cos(yaw)
         heading = 'forward' if ahead > 0.7 else 'back' if ahead < -0.7 else 'right' if right > 0 else 'left'
-        steady = f(a, 'p_speed') > 0.95 * top and f(b, 'p_speed') > 0.95 * top
+        steady = f(a, who + '_speed') > 0.95 * top and f(b, who + '_speed') > 0.95 * top
         for foot in 'lr':
             if heights[foot][i] < lows[foot][i] + 2.0 and heights[foot][i + 1] < lows[foot][i] + 2.0:
-                drift = (f(b, 'p_foot%s_x' % foot) - f(a, 'p_foot%s_x' % foot)) * ux + (f(b, 'p_foot%s_y' % foot) - f(a, 'p_foot%s_y' % foot)) * uy
+                drift = (f(b, who + '_foot%s_x' % foot) - f(a, who + '_foot%s_x' % foot)) * ux + (f(b, who + '_foot%s_y' % foot) - f(a, who + '_foot%s_y' % foot)) * uy
                 samples.setdefault((heading, 'steady' if steady else 'starting or stopping'), []).append(drift / body)
     lines = []
     for (heading, phase), ratios in sorted(samples.items()):
@@ -61,7 +61,7 @@ def foot_slide(frames):
             # The ankle is still low while the foot touches down and lifts off, and it moves then.
             # The half of the low frames in which it moves least is the stance itself.
             core = sorted(ratios, key=abs)[:max(3, len(ratios) // 2)]
-            lines.append('foot slide, %s, %s: %+.0f%% of the travel in stance (%d of %d low frames)' % (heading, phase, 100.0 * sum(core) / len(core), len(core), len(ratios)))
+            lines.append(('boss ' if who == 'b' else '') + 'foot slide, %s, %s: %+.0f%% of the travel in stance (%d of %d low frames)' % (heading, phase, 100.0 * sum(core) / len(core), len(core), len(ratios)))
     return lines
 
 
@@ -185,6 +185,9 @@ def analyze(capture):
     if run:
         print('  run: top speed %.0f cm/s, to 95%% of it in %.2f s, stop in %s' % (run[0], run[1], '%.2f s' % run[2] if run[2] is not None else 'not seen'))
         for line in foot_slide(frames):
+            print('  ' + line)
+    if frames and 'b_speed' in frames[0] and max(f(r, 'b_speed') for r in frames) > 50:
+        for line in foot_slide(frames, 'b'):
             print('  ' + line)
     for name, seconds, travel, gap in attack_travel(frames, events):
         print('  %s: %.2f s, body travels %.0f cm, ends %.0f cm from the opponent (centre to centre)' % (name, seconds, travel, gap))

@@ -278,8 +278,10 @@ bool FGuardLatencyTest::RunTest(const FString& Parameters)
 	const FName Tip = TEXT("WeaponTip");
 	const float Frame = 1.f / 60.f;
 	const float PoseFrames = 3.f;
-	// The sword counts as "in guard" within this distance of where a settled guard holds it.
-	const float PoseTolerance = 15.f;
+	// The sword counts as "in guard" within this distance of where a settled guard holds it:
+	// 15 cm for the pose, and 20 more because the press also flicks the sword about that far
+	// from the pose on purpose (REFERENCE_SPEC, A) and the flick is at its peak just then.
+	const float PoseTolerance = 35.f;
 
 	FVector GuardTip;
 	{

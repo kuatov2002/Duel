@@ -393,7 +393,7 @@ player.set_editor_property('actions', {unreal.ActionInput.ATTACK: attacks[0], un
 player.set_editor_property('stance_montage', pose_montage('Stance', first_strike, 0.0, 0.2))
 # Guard: a frame of the third strike where the blade lies across the body, tip up and to the
 # left. Blend-in 0.05 s: section 2.4, no lag.
-player.set_editor_property('guard_montage', pose_montage('GuardPose', clip(CLIPS + 'Player/Attack_Stage3'), 0.317, 0.05))
+player.set_editor_property('guard_montage', pose_montage('GuardPose', clip(CLIPS + 'Player/Attack_Stage3_Back'), 0.25, 0.05))
 # A successful deflect is shown by the procedural flick over the guard pose, not by a clip.
 player.set_editor_property('deflect_montage', None)
 player.set_editor_property('hit_react_montage', None)  # replaced by the flinch action

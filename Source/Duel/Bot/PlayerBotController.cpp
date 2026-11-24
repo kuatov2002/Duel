@@ -79,6 +79,9 @@ namespace
 			{ 3.9f, 0.3f, 'M', FVector2D(0.f, 1.f) }, { 4.0f, 0.f, 'D' } };
 		// Walk up to the opponent, then strike.
 		static const FScriptStep Approach[] = { { 0.7f, 0.f, 'L' }, { 1.0f, 0.75f, 'M', FVector2D(0.f, 1.f) }, { 2.2f, 0.f, 'A' }, { 2.7f, 0.f, 'A' }, { 3.05f, 0.f, 'A' } };
+		// Stand on guard: for looking at the pose from every side (-FeelOrbit).
+		static const FScriptStep HoldGuard[] = { { 0.6f, 5.f, 'G' } };
+		if (Name == TEXT("HoldGuard")) { return HoldGuard; }
 		if (Name == TEXT("Combo")) { return Combo; }
 		if (Name == TEXT("RunStop")) { return RunStop; }
 		if (Name == TEXT("Strafe")) { return Strafe; }

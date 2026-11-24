@@ -2,6 +2,8 @@
 #include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatantData.h"
+#include "Camera/CameraActor.h"
+#include "Camera/CameraComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/Engine.h"
@@ -96,13 +98,16 @@ void AFeelCapture::BeginPlay()
 	IFileManager::Get().DeleteDirectory(*Directory, false, true);
 	IFileManager::Get().MakeDirectory(*Directory, true);
 
+	FParse::Value(FCommandLine::Get(), TEXT("FeelOrbit="), OrbitWho);
+	FParse::Value(FCommandLine::Get(), TEXT("FeelPosture="), StartPosture);
+
 	// Every frame is exactly 1/60 s of game time however long the screenshot takes.
 	FApp::SetFixedDeltaTime(1.0 / 60.0);
 	FApp::SetUseFixedTimeStep(true);
 
 	FrameRows = TEXT("frame,time,p_action,p_guard,p_hitstop,b_action,b_guard,b_hitstop,p_x,p_y,p_z,p_speed,p_yaw,b_x,b_y,b_z,b_yaw,")
 		TEXT("p_footl_x,p_footl_y,p_footl_z,p_footr_x,p_footr_y,p_footr_z,p_tip_x,p_tip_y,p_tip_z,b_tip_x,b_tip_y,b_tip_z,")
-		TEXT("p_posture,b_posture,p_hp,b_hp,p_screen_x,p_screen_y,b_head_y,b_feet_y,both_on_screen,blade_gap,p_react,b_react\n");
+		TEXT("p_posture,b_posture,p_hp,b_hp,p_screen_x,p_screen_y,b_head_y,b_feet_y,both_on_screen,blade_gap,p_react,b_react,b_speed,b_footl_x,b_footl_y,b_footl_z,b_footr_x,b_footr_y,b_footr_z\n");
 	EventRows = TEXT("frame,time,kind,who,detail\n");
 }
 
@@ -161,6 +166,30 @@ void AFeelCapture::Tick(float DeltaTime)
 		return;
 	}
 	const int32 Recorded = Frame - WarmupFrames;
+	if (Recorded == 1 && StartPosture > 0.f && Player.IsValid())
+	{
+		Player->GetCombat()->AddPosture(StartPosture, false);
+	}
+	if (const ADuelFighter* Subject = OrbitWho == TEXT("boss") ? Boss.Get() : OrbitWho == TEXT("player") ? Player.Get() : nullptr)
+	{
+		// From behind, from its right, from the front, from its left.
+		if (!OrbitCamera)
+		{
+			OrbitCamera = GetWorld()->SpawnActor<ACameraActor>();
+			OrbitCamera->GetCameraComponent()->SetFieldOfView(45.f);
+			OrbitCamera->GetCameraComponent()->SetConstraintAspectRatio(false);
+			GetWorld()->GetFirstPlayerController()->SetViewTarget(OrbitCamera);
+			// The other fighter would stand in the way of the view from the front.
+			if (ADuelFighter* Other = Subject == Boss.Get() ? Player.Get() : Boss.Get())
+			{
+				Other->SetActorHiddenInGame(true);
+			}
+		}
+		const FVector Centre = Subject->GetActorLocation() + FVector(0.f, 0.f, 25.f * Subject->GetActorScale3D().Z);
+		const FVector Away = FRotator(0.f, Subject->GetActorRotation().Yaw + 180.f + 90.f * ((Recorded / 30) % 4), 0.f).Vector();
+		const FVector Eye = Centre + Away * 330.f * Subject->GetActorScale3D().X + FVector(0.f, 0.f, 30.f);
+		OrbitCamera->SetActorLocationAndRotation(Eye, (Centre - Eye).Rotation());
+	}
 
 	const ADuelFighter* P = Player.Get();
 	const ADuelFighter* B = Boss.Get();
@@ -229,7 +258,7 @@ void AFeelCapture::Tick(float DeltaTime)
 		BladeGap = FVector::Dist(OnPlayer, OnBoss);
 	}
 
-	FrameRows += FString::Printf(TEXT("%d,%.4f,%s,%d,%d,%s,%d,%d,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s,%s,%s,%s,%.1f,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%d,%.1f,%.1f,%.1f\n"),
+	FrameRows += FString::Printf(TEXT("%d,%.4f,%s,%d,%d,%s,%d,%d,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s,%s,%s,%s,%.1f,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%d,%.1f,%.1f,%.1f,%.1f,%s,%s\n"),
 		Recorded, GetWorld()->GetTimeSeconds(),
 		*ActionName(PC), static_cast<int32>(PC && PC->IsGuardHeld()), static_cast<int32>(PC && PC->IsInHitstop()), *ActionName(BC), static_cast<int32>(BC && BC->IsGuardHeld()), static_cast<int32>(BC && BC->IsInHitstop()),
 		*Vec(P ? P->GetActorLocation() : FVector::ZeroVector), P ? P->GetVelocity().Size2D() : 0.f, P ? P->GetActorRotation().Yaw : 0.f,
@@ -238,7 +267,8 @@ void AFeelCapture::Tick(float DeltaTime)
 		*Vec(Socket(P, PC ? PC->GetData().WeaponTipSocket : NAME_None)), *Vec(Socket(B, BC ? BC->GetData().WeaponTipSocket : NAME_None)),
 		PC ? PC->GetPosture() : 0.f, BC ? BC->GetPosture() : 0.f, PC ? PC->GetHealth() : 0.f, BC ? BC->GetHealth() : 0.f,
 		PlayerOnScreen.X, PlayerOnScreen.Y, BossHead, BossFeet, static_cast<int32>(bBothOnScreen), BladeGap,
-		P ? P->GetReaction()->GetTipOffset() : 0.f, B ? B->GetReaction()->GetTipOffset() : 0.f);
+		P ? P->GetReaction()->GetTipOffset() : 0.f, B ? B->GetReaction()->GetTipOffset() : 0.f,
+		B ? B->GetVelocity().Size2D() : 0.f, *Vec(Socket(B, TEXT("foot_l"))), *Vec(Socket(B, TEXT("foot_r"))));
 
 	FScreenshotRequest::RequestScreenshot(Directory / FString::Printf(TEXT("frame_%04d.png"), Recorded), true, false);
 

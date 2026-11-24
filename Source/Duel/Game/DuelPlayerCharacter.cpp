@@ -6,6 +6,7 @@
 #include "Game/DuelGameMode.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
+#include "Bot/PlayerBotController.h"
 #include "Game/LockOnComponent.h"
 #include "Animation/AnimInstance.h"
 #include "Camera/CameraComponent.h"
@@ -155,11 +156,17 @@ void ADuelPlayerCharacter::Tick(float DeltaTime)
 	// not at all in the recovery. The movement component keeps its hands off meanwhile.
 	const bool bActing = Combat->IsActionActive();
 	Movement->bOrientRotationToMovement = !bStrafe && !bActing;
-	Movement->bUseControllerDesiredRotation = bStrafe && !bActing;
+	// Locked on, the body faces the target itself: the camera looks past it to one side
+	// (ULockOnComponent::YawOffset), and the guard arc must be centred on the opponent.
+	Movement->bUseControllerDesiredRotation = bStrafe && !Target && !bActing;
 	if (bActing)
 	{
 		const AActor* Aim = GetAttackTarget();
 		TurnTowards(Aim ? Aim->GetActorLocation() - GetActorLocation() : MoveWorld, Combat->GetTrackingRate(), DeltaTime);
+	}
+	else if (Target)
+	{
+		TurnTowards(Target->GetActorLocation() - GetActorLocation(), LockedTurnRate, DeltaTime);
 	}
 	Movement->RotationRate.Yaw = bStrafe ? LockedTurnRate : FreeTurnRate;
 	Movement->MaxWalkSpeed = bGuarding ? GuardWalkSpeed : Target ? StrafeSpeed : RunSpeed;
@@ -231,7 +238,9 @@ void ADuelPlayerCharacter::PawnClientRestart()
 		}));
 	}
 	const UDuelInputConfig* Config = UDuelSettings::Get().InputConfig.LoadSynchronous();
-	if (PlayerController && Config)
+	// A bot presses by injecting actions and needs no keys. Without the mapping the keyboard,
+	// mouse and pad cannot reach the fighter, so a run is the same whoever touches the desk.
+	if (PlayerController && Config && !PlayerController->IsA<APlayerBotController>())
 	{
 		if (UEnhancedInputLocalPlayerSubsystem* Subsystem = ULocalPlayer::GetSubsystem<UEnhancedInputLocalPlayerSubsystem>(PlayerController->GetLocalPlayer()))
 		{

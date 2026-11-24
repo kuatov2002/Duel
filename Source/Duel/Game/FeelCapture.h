@@ -4,6 +4,7 @@
 #include "GameFramework/Actor.h"
 #include "FeelCapture.generated.h"
 
+class ACameraActor;
 class ADuelFighter;
 struct FHitResolution;
 
@@ -56,6 +57,13 @@ private:
 	int32 NumFrames = 300;
 	int32 Frame = 0;
 	bool bQuitWhenDone = false;
+
+	/** -FeelOrbit=player|boss: the view walks round that fighter, a quarter turn every half second (pose checks). */
+	FString OrbitWho;
+	UPROPERTY()
+	TObjectPtr<ACameraActor> OrbitCamera;
+	/** -FeelPosture=<n>: the player starts the capture with this much posture (to see the bar near its limit). */
+	float StartPosture = 0.f;
 
 	TWeakObjectPtr<ADuelFighter> Player;
 	TWeakObjectPtr<ADuelFighter> Boss;
