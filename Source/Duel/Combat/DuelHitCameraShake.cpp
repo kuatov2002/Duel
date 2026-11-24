@@ -5,9 +5,10 @@ UDuelHitCameraShake::UDuelHitCameraShake(const FObjectInitializer& ObjectInitial
 	: Super(ObjectInitializer.SetDefaultSubobjectClass<UPerlinNoiseCameraShakePattern>(TEXT("RootShakePattern")))
 {
 	UPerlinNoiseCameraShakePattern* Pattern = CastChecked<UPerlinNoiseCameraShakePattern>(GetRootShakePattern());
-	Pattern->Duration = 0.18f;
+	// REFERENCE_SPEC, B: 0.1 to 0.15 s.
+	Pattern->Duration = 0.14f;
 	Pattern->BlendInTime = 0.f;
-	Pattern->BlendOutTime = 0.12f;
+	Pattern->BlendOutTime = 0.1f;
 
 	// Mostly rotation: it reads as an impact without moving the fighters on screen.
 	Pattern->LocationAmplitudeMultiplier = 4.f;

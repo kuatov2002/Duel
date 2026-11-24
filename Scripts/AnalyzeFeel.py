@@ -126,6 +126,34 @@ def hitstops(frames, events):
     return out
 
 
+def contacts(frames, events):
+    """For every blow: how far apart the drawn blades are while both fighters are frozen, how
+    long each is frozen, and how far the procedural layer then throws the attacker's sword tip."""
+    out = []
+    sparks = {int(e['frame']): e['detail'] for e in events if e['kind'] == 'spark'}
+    for e in events:
+        if e['kind'] != 'hit':
+            continue
+        at = int(e['frame'])
+        grade = e['detail'].split(' ')[0]
+        attacker = 'b' if e['who'] == 'player' else 'p'
+        rows = frames[at - 1:at + 40]
+        stop_p = sum(1 for r in rows[:15] if r['p_hitstop'] == '1')
+        stop_b = sum(1 for r in rows[:15] if r['b_hitstop'] == '1')
+        stopped = max(stop_p, stop_b)
+        line = '%s on %s at frame %d: hitstop player %d, boss %d frames' % (grade, e['who'], at, stop_p, stop_b)
+        if grade != 'Hit':
+            gaps = [f(r, 'blade_gap') for r in rows[:max(stopped, 1)]]
+            line += '; blades %.1f cm apart on the contact frame, %.1f at most while frozen' % (gaps[0], max(gaps))
+        line += '; sparks %s' % ('on the same frame' if at in sparks else 'NOT on the contact frame')
+        after = [f(r, attacker + '_react') for r in rows[stopped:stopped + 25]]
+        if after and max(after) > 0.5:
+            peak = max(range(len(after)), key=lambda i: after[i])
+            line += '; attacker tip thrown %.1f cm, furthest %d ms after the hitstop' % (after[peak], round(peak * 1000 / 60))
+        out.append(line)
+    return out
+
+
 def guard_response(frames, events):
     """For each guard press: frames until the sword tip first moves, and the swing that follows:
     how far the tip gets from where it was at the press, when, and when it has settled."""
@@ -166,6 +194,9 @@ def analyze(capture):
             shot[0], shot[1], ' (%.0f%% at 2.5-3.5 m)' % shot[2] if shot[2] is not None else '', shot[3], shot[4], shot[5]))
     for n, who, outcome, p, b in hitstops(frames, events):
         print('  hit at frame %d on %s, %s: player frozen %d frames, boss %d frames (%.0f / %.0f ms)' % (n, who, outcome, p, b, p * DT * 1000, b * DT * 1000))
+    if frames and 'blade_gap' in frames[0]:
+        for line in contacts(frames, events):
+            print('  ' + line)
     for n, was_guarding, first, peak, peak_at, settled, rest in guard_response(frames, events):
         print('  guard press at frame %d (%s): tip first moves %s frame(s) after the press; furthest %.1f cm at %.0f ms; settled at %s; rests %.1f cm from where it was' % (
             n, 'guard already up: the flick alone' if was_guarding else 'from the stance', first, peak, (peak_at + 1) * DT * 1000,

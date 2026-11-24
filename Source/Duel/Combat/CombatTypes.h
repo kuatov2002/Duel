@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "CombatTypes.generated.h"
 
+class UNiagaraSystem;
 class UParticleSystem;
 class USoundBase;
 
@@ -143,6 +144,17 @@ struct FOutcomeFeedback
 	/** Particle effect at the point of contact, e.g. sparks. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
 	TObjectPtr<UParticleSystem> Particles;
+
+	/** Sparks of steel on steel, and how long the emitter runs before it is cut off. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")
+	TObjectPtr<UNiagaraSystem> Sparks;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0, Units = "s"))
+	float SparkSeconds = 0.1f;
+
+	/** Size of the particle effect: a big sheaf for a perfect deflect, a small spark for a block. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0))
+	float ParticleScale = 1.f;
 
 	/** Flash at the point of contact. Outcomes must differ by colour and by size (colour-blind safe). */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback")

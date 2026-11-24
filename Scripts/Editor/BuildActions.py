@@ -443,7 +443,8 @@ sword_boss.set_editor_property('posture_break_montage', plain_montage('GuardBrea
 sword_boss.set_editor_property('max_health', 600.0)
 sword_boss.set_editor_property('repelled_action', repelled)
 # Two-handed: both hands are on the grip, so the arms and the sword turn as one from the upper spine.
-sword_boss.set_editor_property('reaction_bones', reaction_bones((('spine_03', 1.0),)))
+# The lever from the spine to the sword tip is 1.6 m: 0.65 of the recoil's 15 degrees throws the tip 27 cm (REFERENCE_SPEC, C: 15-30).
+sword_boss.set_editor_property('reaction_bones', reaction_bones((('spine_03', 0.65),)))
 sword_boss.set_editor_property('blade_meet_bone', 'spine_03')
 # A blow into the boss's block bounces off (REFERENCE_SPEC, E).
 sword_boss.set_editor_property('guard_bounces_blades', True)
@@ -517,20 +518,62 @@ for data in (player, eal.load_asset('/Game/Duel/Data/DA_Boss'), sword_boss):
         feedback[outcome] = entry
     data.set_editor_property('feedback', feedback)
 
+# REFERENCE_SPEC, B, per outcome of a blow, in the data of the one who is struck:
+# (hitstop s, shake, particle scale, volume, pitch, rumble, rumble s, flash colour, flash size).
+# Perfect is the big bright one with the high ring; a block is a small dull orange spark.
+WARM, ORANGE, RED = (1.0, 0.8, 0.3), (1.0, 0.45, 0.1), (1.0, 0.05, 0.05)
+SPEC_B = {
+    player: {
+        OUTCOME.PERFECT_DEFLECT: (0.08, 0.5, 1.2, 1.0, 1.1, 1.0, 0.08, WARM, 90.0),
+        OUTCOME.LATE_DEFLECT: (0.05, 0.25, 0.9, 0.9, 1.0, 0.5, 0.06, ORANGE, 50.0),
+        OUTCOME.GUARD: (0.05, 0.0, 0.5, 0.6, 0.8, 0.25, 0.05, ORANGE, 20.0),
+        OUTCOME.HIT: (0.08, 1.0, 1.0, 1.0, 1.0, 0.8, 0.12, RED, 70.0),
+    },
+    sword_boss: {
+        # The boss deflects only by rule (the third blow in a row): it has to be seen and heard.
+        OUTCOME.PERFECT_DEFLECT: (0.08, 0.5, 1.2, 1.0, 1.1, 0.8, 0.08, WARM, 90.0),
+        OUTCOME.GUARD: (0.05, 0.0, 0.5, 0.6, 0.8, 0.2, 0.05, ORANGE, 20.0),
+        OUTCOME.HIT: (0.06, 0.15, 1.0, 1.0, 1.0, 0.4, 0.06, RED, 50.0),
+    },
+}
+# Steel on steel throws Niagara sparks from the Sparks Embers pack: a stream cut short after
+# SPARK_SECONDS. The Cascade effect stays only on a blow that lands on the body.
+SPARKS = globals().get('SPARKS', '/Game/Sparks_Embers/Niagara/NS_Sparks08')
+SPARK_SECONDS = {OUTCOME.PERFECT_DEFLECT: 0.12, OUTCOME.LATE_DEFLECT: 0.08, OUTCOME.GUARD: 0.04}
+for data, rows in SPEC_B.items():
+    feedback = data.get_editor_property('feedback')
+    for outcome, (hitstop, shake, scale, volume, pitch, rumble, rumble_seconds, colour, size) in rows.items():
+        entry = feedback[outcome]
+        for prop, value in (('hitstop', hitstop), ('shake_scale', shake), ('particle_scale', scale), ('volume', volume), ('pitch', pitch),
+                            ('rumble', rumble), ('rumble_seconds', rumble_seconds), ('flash_color', unreal.LinearColor(colour[0], colour[1], colour[2], 1.0)), ('flash_size', size)):
+            entry.set_editor_property(prop, value)
+        if outcome in SPARK_SECONDS and eal.does_asset_exist(SPARKS):
+            entry.set_editor_property('sparks', eal.load_asset(SPARKS))
+            entry.set_editor_property('spark_seconds', SPARK_SECONDS[outcome])
+            entry.set_editor_property('particles', None)
+        feedback[outcome] = entry
+    data.set_editor_property('feedback', feedback)
+    broken = data.get_editor_property('posture_break_feedback')
+    broken.set_editor_property('hitstop', 0.135)
+    broken.set_editor_property('rumble', 1.0)
+    broken.set_editor_property('rumble_seconds', 0.2)
+    data.set_editor_property('posture_break_feedback', broken)
+
 # What makes a fighter a boss, for the cube the old tests fight and for the sword boss alike.
 ring = '/Game/RealisticSwordSoundEffects/Cues/Sword_Unsheathe/Sword_Unsheathe_1_Cue'
 for boss in (eal.load_asset('/Game/Duel/Data/DA_Boss'), sword_boss):
-    # Section 8, as the player's blade lands on the boss: 50 ms and a faint shake on the body,
-    # 30 ms on the block. Sparks on the block too: most of the player's blows land there.
-    boss_feedback = boss.get_editor_property('feedback')
-    for outcome, hitstop, shake, particles in ((OUTCOME.HIT, 0.05, 0.15, None), (OUTCOME.GUARD, 0.03, 0.0, FX + 'P_Greystone_Primary_Sparks')):
-        entry = boss_feedback[outcome]
-        entry.set_editor_property('hitstop', hitstop)
-        entry.set_editor_property('shake_scale', shake)
-        if particles and eal.does_asset_exist(particles):
-            entry.set_editor_property('particles', eal.load_asset(particles))
-        boss_feedback[outcome] = entry
-    boss.set_editor_property('feedback', boss_feedback)
+    if boss != sword_boss:
+        # The cube keeps the numbers its tests were written for (section 8): 50 ms and a faint
+        # shake on the body, 30 ms on the block, with sparks on the block.
+        boss_feedback = boss.get_editor_property('feedback')
+        for outcome, hitstop, shake, particles in ((OUTCOME.HIT, 0.05, 0.15, None), (OUTCOME.GUARD, 0.03, 0.0, FX + 'P_Greystone_Primary_Sparks')):
+            entry = boss_feedback[outcome]
+            entry.set_editor_property('hitstop', hitstop)
+            entry.set_editor_property('shake_scale', shake)
+            if particles and eal.does_asset_exist(particles):
+                entry.set_editor_property('particles', eal.load_asset(particles))
+            boss_feedback[outcome] = entry
+        boss.set_editor_property('feedback', boss_feedback)
     # A hit on the boss's body costs it 2 posture, a light attack on its block 4 and no health (section 3).
     boss.set_editor_property('posture_on_hit', 2.0)
     boss.set_editor_property('posture_on_guard', 4.0)

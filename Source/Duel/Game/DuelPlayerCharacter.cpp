@@ -101,6 +101,10 @@ ADuelPlayerCharacter::ADuelPlayerCharacter()
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
 	Camera->SetFieldOfView(70.f);
+	// No motion blur: the frame of a contact is a pose that was just put there, and blur would
+	// smear exactly the frame that has to be read.
+	Camera->PostProcessSettings.bOverride_MotionBlurAmount = true;
+	Camera->PostProcessSettings.MotionBlurAmount = 0.f;
 
 }
 

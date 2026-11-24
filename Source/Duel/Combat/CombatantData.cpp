@@ -1,6 +1,7 @@
 #include "Combat/CombatantData.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimMontage.h"
+#include "NiagaraSystem.h"
 #include "Particles/ParticleSystem.h"
 #include "Combat/ActionData.h"
 #include "Engine/SkeletalMesh.h"

@@ -66,6 +66,8 @@ public:
 
 	/** The rotation to add right now, as a rotation vector in degrees in the actor's own frame. */
 	FVector GetRotationVector() const { return Flick.Angle + Recoil.Angle; }
+	/** How far the flick and the recoil hold the sword tip from where the animation alone would put it, in cm. Measured by FeelCapture. */
+	float GetTipOffset() const;
 	/** The turn that lays blade on blade, for the meet bone alone; same form. */
 	FVector GetMeetRotation() const { return Meet.Angle; }
 
@@ -78,7 +80,7 @@ public:
 
 	// REFERENCE_SPEC, C: the weapon is knocked back 10-20 degrees in 100-150 ms, then springs back.
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))
-	float RecoilPeakSeconds = 0.125f;
+	float RecoilPeakSeconds = 0.14f;
 
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "deg"))
 	float RecoilDegrees = 15.f;
@@ -92,7 +94,7 @@ public:
 	float MeetReturnSeconds = 0.07f;
 
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "deg"))
-	float MaxMeetDegrees = 110.f;
+	float MaxMeetDegrees = 180.f;
 
 	/** How far a repelled fighter slides back. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "cm"))

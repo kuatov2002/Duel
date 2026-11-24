@@ -32,7 +32,7 @@ void AOutcomeFlash::Spawn(UWorld* World, const FVector& Location, const FLinearC
 	Flash->SetLifeSpan(FlashLifetime);
 
 	Flash->Light->SetLightColor(Color);
-	Flash->Light->SetAttenuationRadius(Radius * 12.f);
+	Flash->Light->SetAttenuationRadius(Radius * 4.f);
 	Flash->Tick(0.f);
 }
 
@@ -43,5 +43,5 @@ void AOutcomeFlash::Tick(float DeltaTime)
 	Age += DeltaTime;
 	// Full at once and fading: the first frame is the readable one.
 	const float Remaining = FMath::Clamp(1.f - Age / FlashLifetime, 0.f, 1.f);
-	Light->SetIntensity(Radius * 400.f * Remaining);
+	Light->SetIntensity(Radius * 150.f * Remaining);
 }

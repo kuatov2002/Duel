@@ -18,6 +18,7 @@ public class Duel : ModuleRules
 			"CascadeRuntime",
 			"AIModule",
 			"MotionWarping",
+			"Niagara",
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",

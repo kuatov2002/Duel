@@ -12,6 +12,10 @@
 #include "GameFramework/PlayerController.h"
 #include "Kismet/GameplayStatics.h"
 #include "Particles/ParticleSystem.h"
+#include "NiagaraComponent.h"
+#include "NiagaraFunctionLibrary.h"
+#include "NiagaraSystem.h"
+#include "TimerManager.h"
 
 void UContactFeedbackComponent::BeginPlay()
 {
@@ -65,7 +69,18 @@ void UContactFeedbackComponent::Present(const FDeflectEvent& Event, const FVecto
 	AOutcomeFlash::Spawn(GetWorld(), Location, Feedback.FlashColor, Feedback.FlashSize * DuelDebug::FlashScale());
 	if (Feedback.Particles)
 	{
-		UCascadeFunctionLibrary::SpawnEmitterAtLocation(this, Feedback.Particles, Location);
+		// Thrown towards the attacker, the way sparks leave a blade that was struck.
+		UCascadeFunctionLibrary::SpawnEmitterAtLocation(this, Feedback.Particles, Location, Event.Normal.Rotation(), FVector(Feedback.ParticleScale));
+	}
+	if (Feedback.Sparks)
+	{
+		// The pack's sparks are streams (a grinder, a welder). A clash is a stream cut short:
+		// the emitter runs for a moment and what it threw flies on.
+		if (UNiagaraComponent* Sparks = UNiagaraFunctionLibrary::SpawnSystemAtLocation(this, Feedback.Sparks, Location, Event.Normal.Rotation(), FVector(Feedback.ParticleScale)))
+		{
+			FTimerHandle Handle;
+			GetWorld()->GetTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Sparks, [Sparks]() { Sparks->Deactivate(); }), FMath::Max(Feedback.SparkSeconds, 0.01f), false);
+		}
 	}
 	if (Feedback.Sound)
 	{

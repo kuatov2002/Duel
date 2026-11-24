@@ -56,6 +56,27 @@ void UDuelReactionComponent::AddRecoil(const FVector& ImpulseDirWorld, float Str
 	Recoil.Kick(AxisToMoveTip(ImpulseDirWorld.GetSafeNormal()), RecoilDegrees * Strength, RecoilPeakSeconds);
 }
 
+float UDuelReactionComponent::GetTipOffset() const
+{
+	const ACharacter* Character = Cast<ACharacter>(GetOwner());
+	const UCombatComponent* Combat = GetOwner()->FindComponentByClass<UCombatComponent>();
+	if (!Character || !Combat)
+	{
+		return 0.f;
+	}
+	// Each bone turns by its share about its own place; for small angles the tip moves by the
+	// sum of (rotation x lever) over the chain.
+	const USkeletalMeshComponent* Mesh = Character->GetMesh();
+	const FVector Tip = Mesh->GetSocketLocation(Combat->GetData().WeaponTipSocket);
+	const FVector Radians = GetOwner()->GetActorTransform().TransformVectorNoScale(GetRotationVector()) * (UE_PI / 180.f);
+	FVector Offset = FVector::ZeroVector;
+	for (const FReactionBone& Bone : Combat->GetData().ReactionBones)
+	{
+		Offset += FVector::CrossProduct(Radians * Bone.Weight, Tip - Mesh->GetBoneLocation(Bone.Bone));
+	}
+	return Offset.Size();
+}
+
 void UDuelReactionComponent::RedrawPose() const
 {
 	if (const ACharacter* Character = Cast<ACharacter>(GetOwner()))
@@ -106,51 +127,61 @@ bool UDuelReactionComponent::MeetBlade(const FVector& OtherBase, const FVector& 
 	// Measured without the previous meet still on the arm.
 	Meet = FAngularSpring();
 	RedrawPose();
-	GetBlade(Base, Tip);
 
 	// A turn about the pivot keeps every point at its distance from the pivot. So a point of
 	// this blade can be laid exactly on a point of the other blade only if both are equally far
 	// from the pivot. Try points along the other blade, pair each with the point of this blade
-	// at the same distance, and take the pair that needs the smallest turn.
+	// at the same distance, and take the pair that needs the smallest turn. The pairs are a
+	// coarse grid, so the turn is refined on the pose it produced, a couple of times.
 	const FVector Pivot = Character->GetMesh()->GetBoneLocation(Combat->GetData().BladeMeetBone);
 	constexpr int32 NumSteps = 16;
-	float BestCost = TNumericLimits<float>::Max();
-	FVector BestOwn = Base;
-	FVector BestOther = OtherBase;
-	for (int32 OtherStep = 2; OtherStep <= NumSteps; ++OtherStep) // not the hilt end of the other blade
+	FQuat Turn = FQuat::Identity;
+	for (int32 Pass = 0; Pass < 3; ++Pass)
 	{
-		const FVector Other = FMath::Lerp(OtherBase, OtherTip, static_cast<float>(OtherStep) / NumSteps);
-		const float Distance = FVector::Dist(Other, Pivot);
-		for (int32 OwnStep = 0; OwnStep <= NumSteps; ++OwnStep)
+		GetBlade(Base, Tip);
+		float BestCost = TNumericLimits<float>::Max();
+		FVector BestOwn = Base;
+		FVector BestOther = OtherBase;
+		for (int32 OtherStep = 2; OtherStep <= NumSteps; ++OtherStep) // not the hilt end of the other blade
 		{
-			const FVector Own = FMath::Lerp(Base, Tip, static_cast<float>(OwnStep) / NumSteps);
-			const float Mismatch = FMath::Abs(FVector::Dist(Own, Pivot) - Distance);
-			const float Degrees = FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct((Own - Pivot).GetSafeNormal(), (Other - Pivot).GetSafeNormal())));
-			// A centimetre of leftover gap costs as much as two degrees of turning.
-			const float Cost = Mismatch * 2.f + Degrees;
-			if (Cost < BestCost)
+			const FVector Other = FMath::Lerp(OtherBase, OtherTip, static_cast<float>(OtherStep) / NumSteps);
+			const float Distance = FVector::Dist(Other, Pivot);
+			for (int32 OwnStep = 0; OwnStep <= NumSteps; ++OwnStep)
 			{
-				BestCost = Cost;
-				BestOwn = Own;
-				BestOther = Other;
+				const FVector Own = FMath::Lerp(Base, Tip, static_cast<float>(OwnStep) / NumSteps);
+				const float Mismatch = FMath::Abs(FVector::Dist(Own, Pivot) - Distance);
+				const float Degrees = FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct((Own - Pivot).GetSafeNormal(), (Other - Pivot).GetSafeNormal())));
+				// A centimetre of leftover gap costs as much as two degrees of turning.
+				const float Cost = Mismatch * 2.f + Degrees;
+				if (Cost < BestCost)
+				{
+					BestCost = Cost;
+					BestOwn = Own;
+					BestOther = Other;
+				}
 			}
 		}
+		Turn = FQuat::FindBetweenNormals((BestOwn - Pivot).GetSafeNormal(), (BestOther - Pivot).GetSafeNormal()) * Turn;
+		FVector Axis;
+		float Radians;
+		Turn.ToAxisAndAngle(Axis, Radians);
+		Radians = FMath::Min(Radians, FMath::DegreesToRadians(MaxMeetDegrees));
+		Turn = FQuat(Axis, Radians);
+		Meet.Angle = GetOwner()->GetActorTransform().InverseTransformVectorNoScale(Axis) * FMath::RadiansToDegrees(Radians);
+		RedrawPose();
+
+		// What is on screen now, not what was asked for.
+		GetBlade(Base, Tip);
+		FVector OnOther;
+		FVector OnOwn;
+		FMath::SegmentDistToSegmentSafe(OtherBase, OtherTip, Base, Tip, OnOther, OnOwn);
+		OutPoint = (OnOther + OnOwn) * 0.5f;
+		OutGap = FVector::Dist(OnOther, OnOwn);
+		if (OutGap < 1.f)
+		{
+			break;
+		}
 	}
-
-	const FVector From = (BestOwn - Pivot).GetSafeNormal();
-	const FVector To = (BestOther - Pivot).GetSafeNormal();
-	const float Degrees = FMath::Min(FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct(From, To))), MaxMeetDegrees);
-	const FVector Axis = FVector::CrossProduct(From, To).GetSafeNormal();
-	Meet.Angle = GetOwner()->GetActorTransform().InverseTransformVectorNoScale(Axis) * Degrees;
-	RedrawPose();
-
-	// What is on screen now, not what was asked for.
-	GetBlade(Base, Tip);
-	FVector OnOther;
-	FVector OnOwn;
-	FMath::SegmentDistToSegmentSafe(OtherBase, OtherTip, Base, Tip, OnOther, OnOwn);
-	OutPoint = (OnOther + OnOwn) * 0.5f;
-	OutGap = FVector::Dist(OnOther, OnOwn);
 	return true;
 }
 
