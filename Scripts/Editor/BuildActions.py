@@ -407,6 +407,9 @@ player.set_editor_property('repelled_action', repelled)
 # One-handed: the flick and the recoil run down the sword arm, with a little of the torso.
 player.set_editor_property('reaction_bones', reaction_bones((('spine_03', 0.15), ('upperarm_r', 0.5), ('lowerarm_r', 0.3), ('hand_r', 0.2))))
 player.set_editor_property('blade_meet_bone', 'upperarm_r')
+# Retuned on the sword boss (TUNING_LOG, T8). The cube's 22 and 45 broke a guard in two series.
+player.set_editor_property('posture_on_guard', 12.0)
+player.set_editor_property('posture_on_guard_heavy', 25.0)
 
 # ----- The sword boss: the same Manny, 1.2 times the size, its own colour, a two-handed sword.
 factory = unreal.DataAssetFactory()
@@ -499,6 +502,13 @@ sword_boss.set_editor_property('attack_set', [boss_a1])
 # Turn taking (REFERENCE_SPEC, E): two of the player's blows land, the third is deflected.
 sword_boss.set_editor_property('auto_deflect_after_hits', 2)
 sword_boss.set_editor_property('blocked_blows_count_for_auto_deflect', True)
+# REFERENCE_SPEC, D: the boss's posture starts to recover at once, the player's after a second.
+sword_boss.set_editor_property('posture_regen_delay', 0.0)
+# It recovers only between its attacks (section 3), and standing on guard is its normal state,
+# not a way to recover faster. 8 a second: what two deflects take, a pause of the longest kind gives back.
+sword_boss.set_editor_property('regen_while_attacking', False)
+sword_boss.set_editor_property('posture_regen_per_second', 8.0)
+sword_boss.set_editor_property('guard_regen_multiplier', 1.0)
 
 SWORD_SOUNDS = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
 FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'
