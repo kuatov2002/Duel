@@ -304,12 +304,17 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	{
 		HitsTakenInARow = 0;
 	}
-	if (Result.Outcome == EHitOutcome::Hit && !bWasPostureBroken && D.AutoDeflectAfterHits > 0 && HitsTakenInARow >= D.AutoDeflectAfterHits)
+	// For a fighter that blocks between its attacks, blows on the block are part of the streak
+	// too (REFERENCE_SPEC, E: the third blow in a row is deflected, on the body or on the block),
+	// and it does not deflect in the middle of its own swing.
+	const bool bBlockedInStreak = D.bBlockedBlowsCountForAutoDeflect && Result.Outcome == EHitOutcome::Guard;
+	const bool bMayAutoDeflect = !D.bBlockedBlowsCountForAutoDeflect || !StateTags.HasTagExact(DuelTags::State_SuperArmor);
+	if ((Result.Outcome == EHitOutcome::Hit || bBlockedInStreak) && bMayAutoDeflect && !bWasPostureBroken && D.AutoDeflectAfterHits > 0 && HitsTakenInARow >= D.AutoDeflectAfterHits)
 	{
 		Result.Outcome = EHitOutcome::PerfectDeflect;
 		Result.bAutoDeflected = true;
 	}
-	if (Result.Outcome == EHitOutcome::Hit)
+	if (Result.Outcome == EHitOutcome::Hit || (bBlockedInStreak && !Result.bAutoDeflected))
 	{
 		++HitsTakenInARow;
 		LastHitTakenGameTime = Result.HitTime;

@@ -54,7 +54,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "cm/s"))
 	float WalkSpeed = 360.f;
 
-	/** The boss does not start attacks: for captures and tests of the player's own blows (-BossPassive). */
+	/** The boss starts no attacks of its own and only answers a blow it deflected: for captures and tests of the player's blows (-BossPassive). */
 	UPROPERTY(EditAnywhere, Category = "Boss")
 	bool bPassive = false;
 
@@ -83,6 +83,8 @@ private:
 	float PauseLeft = 0.f;
 	bool bWasActing = false;
 	bool bTargetWasBroken = false;
+	/** The boss deflected by rule and owes an answer. */
+	bool bCounterPending = false;
 	int32 AttackSerial = 0;
 	int32 LastAttackIndex = INDEX_NONE;
 

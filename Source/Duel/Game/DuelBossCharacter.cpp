@@ -90,6 +90,7 @@ void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 	{
 		// Turn taking (REFERENCE_SPEC, E): having deflected by rule, the boss answers at once.
 		PauseLeft = CounterDelay;
+		bCounterPending = true;
 	}
 }
 
@@ -128,6 +129,7 @@ void ADuelBossCharacter::StartAttack(const UActionData* Attack)
 		StrikeEnds.Add(Window.Y);
 	}
 	++AttackSerial;
+	bCounterPending = false;
 	Combat->HoldGuard(false);
 	Combat->StartAction(Attack);
 }
@@ -180,7 +182,10 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	if (bWasActing)
 	{
 		bWasActing = false;
-		RestartPause();
+		if (!bCounterPending)
+		{
+			RestartPause();
+		}
 	}
 
 	// Between attacks the boss guards and faces its opponent. Its body is open only while it
@@ -206,7 +211,7 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	{
 		AddMovementInput(ToTarget.GetSafeNormal2D());
 	}
-	else if (PauseLeft <= 0.f && !bPassive)
+	else if (PauseLeft <= 0.f && (!bPassive || bCounterPending))
 	{
 		if (const UActionData* Attack = PickAttack())
 		{

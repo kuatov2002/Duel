@@ -151,8 +151,8 @@ bool UDuelReactionComponent::MeetBlade(const FVector& OtherBase, const FVector& 
 				const FVector Own = FMath::Lerp(Base, Tip, static_cast<float>(OwnStep) / NumSteps);
 				const float Mismatch = FMath::Abs(FVector::Dist(Own, Pivot) - Distance);
 				const float Degrees = FMath::RadiansToDegrees(FMath::Acos(FVector::DotProduct((Own - Pivot).GetSafeNormal(), (Other - Pivot).GetSafeNormal())));
-				// A centimetre of leftover gap costs as much as two degrees of turning.
-				const float Cost = Mismatch * 2.f + Degrees;
+				// Meeting comes first: a centimetre of leftover gap costs as much as ten degrees of turning.
+				const float Cost = Mismatch * 10.f + Degrees;
 				if (Cost < BestCost)
 				{
 					BestCost = Cost;
@@ -165,7 +165,7 @@ bool UDuelReactionComponent::MeetBlade(const FVector& OtherBase, const FVector& 
 		FVector Axis;
 		float Radians;
 		Turn.ToAxisAndAngle(Axis, Radians);
-		Radians = FMath::Min(Radians, FMath::DegreesToRadians(MaxMeetDegrees));
+		Radians = FMath::Min(Radians, FMath::DegreesToRadians(Combat->GetData().BladeMeetMaxDegrees));
 		Turn = FQuat(Axis, Radians);
 		Meet.Angle = GetOwner()->GetActorTransform().InverseTransformVectorNoScale(Axis) * FMath::RadiansToDegrees(Radians);
 		RedrawPose();

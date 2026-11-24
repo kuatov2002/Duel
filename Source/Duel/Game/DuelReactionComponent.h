@@ -89,12 +89,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (ClampMin = 0.1, ClampMax = 1.5))
 	float DampingRatio = 0.8f;
 
-	/** The turn that lays blade on blade springs back with this time constant, and is never larger than this. */
+	/** The turn that lays blade on blade springs back with this time constant. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))
 	float MeetReturnSeconds = 0.07f;
-
-	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "deg"))
-	float MaxMeetDegrees = 180.f;
 
 	/** How far a repelled fighter slides back. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "cm"))

@@ -446,6 +446,8 @@ sword_boss.set_editor_property('repelled_action', repelled)
 # The lever from the spine to the sword tip is 1.6 m: 0.65 of the recoil's 15 degrees throws the tip 27 cm (REFERENCE_SPEC, C: 15-30).
 sword_boss.set_editor_property('reaction_bones', reaction_bones((('spine_03', 0.65),)))
 sword_boss.set_editor_property('blade_meet_bone', 'spine_03')
+# A torso does not bow to a blow: past this the attacker's blade is brought onto the block instead.
+sword_boss.set_editor_property('blade_meet_max_degrees', 25.0)
 # A blow into the boss's block bounces off (REFERENCE_SPEC, E).
 sword_boss.set_editor_property('guard_bounces_blades', True)
 
@@ -496,6 +498,7 @@ report.append('BossA1: blows at %.3f..%.3f and %.3f..%.3f s (windows %.0f ms apa
 sword_boss.set_editor_property('attack_set', [boss_a1])
 # Turn taking (REFERENCE_SPEC, E): two of the player's blows land, the third is deflected.
 sword_boss.set_editor_property('auto_deflect_after_hits', 2)
+sword_boss.set_editor_property('blocked_blows_count_for_auto_deflect', True)
 
 SWORD_SOUNDS = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
 FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'

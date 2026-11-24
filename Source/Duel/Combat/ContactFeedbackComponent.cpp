@@ -57,6 +57,13 @@ FVector UContactFeedbackComponent::StageContact(const FDeflectEvent& Event, floa
 	{
 		// Steel on steel: the blades are brought together, and the sparks belong where they touch.
 		Defender->MeetBlade(Base, Tip, Point, OutGap);
+		if (OutGap > 2.f && Defender->GetBlade(Base, Tip))
+		{
+			// The defender's blade cannot reach: the trace reports a blow where it would touch
+			// the body, past where a block stops it. So the attacker's blade is brought back
+			// onto the block instead. Poses only: nobody's timing changes.
+			Attacker->MeetBlade(Base, Tip, Point, OutGap);
+		}
 	}
 	return Point;
 }
@@ -145,5 +152,10 @@ void UContactFeedbackComponent::React(const FDeflectEvent& Event)
 	{
 		// A blocked blow pushes the guard in a little.
 		Reaction->AddRecoil(-Back, 0.4f);
+	}
+	else if (!bAttacker && Event.Grade == EHitOutcome::Hit)
+	{
+		// A blow that lands is seen to land even when it does not stagger (super armor).
+		Reaction->AddRecoil(-Back, 1.f);
 	}
 }

@@ -66,6 +66,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	FName BladeMeetBone;
 
+	/** The most BladeMeetBone may turn: an arm reaches further round than a torso. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions", meta = (ClampMin = 0, ClampMax = 180, Units = "deg"))
+	float BladeMeetMaxDegrees = 140.f;
+
 	/** Played when this fighter is thrown back: its last blow was deflected. */
 	UPROPERTY(EditAnywhere, Category = "Reactions")
 	TObjectPtr<UActionData> RepelledAction;
@@ -121,6 +125,10 @@ public:
 	/** Light reaction. May carry four directional variants: hit from the front, back, left, right. */
 	UPROPERTY(EditAnywhere, Category = "Reactions")
 	TObjectPtr<UActionData> FlinchAction;
+
+	/** Blows this fighter blocks count towards AutoDeflectAfterHits like blows that land. For a boss that guards between attacks. */
+	UPROPERTY(EditAnywhere, Category = "Reactions")
+	bool bBlockedBlowsCountForAutoDeflect = false;
 
 	/** Reaction to a heavy hit. */
 	UPROPERTY(EditAnywhere, Category = "Reactions")
