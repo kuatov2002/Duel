@@ -2,7 +2,7 @@
 #include "Animation/AnimMontage.h"
 #include "Animation/AnimSequence.h"
 
-void UMontageRetime::SetPieces(UAnimMontage* Montage, UAnimSequence* Clip, const TArray<FVector2D>& Knots)
+void UMontageRetime::SetPieces(UAnimMontage* Montage, UAnimSequence* Clip, const TArray<FVector2D>& Knots, bool bAppend)
 {
 #if WITH_EDITOR
 	if (!Montage || !Clip || Knots.Num() < 2 || Montage->SlotAnimTracks.Num() == 0)
@@ -11,7 +11,10 @@ void UMontageRetime::SetPieces(UAnimMontage* Montage, UAnimSequence* Clip, const
 	}
 	Montage->Modify();
 	TArray<FAnimSegment>& Segments = Montage->SlotAnimTracks[0].AnimTrack.AnimSegments;
-	Segments.Reset();
+	if (!bAppend)
+	{
+		Segments.Reset();
+	}
 	for (int32 Index = 1; Index < Knots.Num(); ++Index)
 	{
 		const FVector2D& From = Knots[Index - 1];

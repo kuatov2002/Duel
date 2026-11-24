@@ -17,6 +17,7 @@
 #include "Engine/StaticMesh.h"
 #include "EnhancedInputComponent.h"
 #include "EnhancedInputSubsystems.h"
+#include "EngineUtils.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "GameFramework/SpringArmComponent.h"
@@ -29,7 +30,7 @@
 namespace
 {
 	// Section 7: the camera looks down so the player sits in the lower third.
-	constexpr float DefaultCameraPitch = -20.f;
+	constexpr float DefaultCameraPitch = -11.f;
 	// Landing: the body arrives with its air speed while the landing clip plants both feet.
 	// Most of the speed is dropped at touchdown and the stick is ignored for a moment, so the
 	// feet do not slide under a planted pose.
@@ -37,11 +38,21 @@ namespace
 	constexpr float LandingLockSeconds = 0.2f;
 
 	// Section 2.1: run, and strafe while locked on; turn rates out of and in lock-on.
-	constexpr float RunSpeed = 450.f;
+	// Both are the speeds the locomotion clips were authored for (jog 600, walk 300), so each
+	// plays alone and the feet hold; at the document's 450 the run was a blend of the two and
+	// slid by 15% (TUNING_LOG, T5).
+	constexpr float RunSpeed = 600.f;
 	constexpr float StrafeSpeed = 300.f;
 	// Walking behind a raised guard: slower than a strafe, the price of being covered.
 	constexpr float GuardWalkSpeed = 200.f;
-	constexpr float FreeTurnRate = 720.f;
+	// REFERENCE_SPEC, H: a turn on the spot takes no more than 0.2 s, so 180 degrees need 900 a second.
+	constexpr float FreeTurnRate = 900.f;
+	// REFERENCE_SPEC, H: up to running speed in 0.15-0.25 s, to a stop in 0.10-0.15 s.
+	constexpr float SecondsToRun = 0.2f;
+	constexpr float SecondsToStop = 0.125f;
+	// Soft auto-target without lock-on: a cone of 60 degrees, 4 m deep.
+	constexpr float SoftTargetRange = 400.f;
+	constexpr float SoftTargetHalfAngle = 30.f;
 	constexpr float LockedTurnRate = 540.f;
 
 	// Section 7, camera. Below SqueezedArm the camera is being pushed in by a wall: it climbs,
@@ -58,68 +69,48 @@ namespace
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
 {
-	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
-	// The capsule is the player's hurtbox (section 5).
-	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
-
 	// Free: the body turns to where it walks. Locked on: it turns to the target (see Tick).
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bOrientRotationToMovement = true;
 	GetCharacterMovement()->RotationRate = FRotator(0.f, FreeTurnRate, 0.f);
 	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
-	GetCharacterMovement()->BrakingDecelerationWalking = 2000.f;
-	// Braking has its own friction so stops can be tuned without touching how turns grip.
+	GetCharacterMovement()->MaxAcceleration = RunSpeed / SecondsToRun;
+	// A stop is a straight ramp of known length: friction off for braking, deceleration only.
 	GetCharacterMovement()->bUseSeparateBrakingFriction = true;
-	GetCharacterMovement()->BrakingFriction = 10.f;
+	GetCharacterMovement()->BrakingFriction = 0.f;
+	GetCharacterMovement()->BrakingDecelerationWalking = RunSpeed / SecondsToStop;
 
-	// Standard mannequin placement inside the capsule.
-	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));
-	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	// Combat windows are driven by animation: it must tick even when the mesh is off screen or headless.
-	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
-
-	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
-	WeaponTrace = CreateDefaultSubobject<UWeaponTraceComponent>(TEXT("WeaponTrace"));
 	LockOn = CreateDefaultSubobject<ULockOnComponent>(TEXT("LockOn"));
 
 	CameraBoom = CreateDefaultSubobject<USpringArmComponent>(TEXT("CameraBoom"));
 	CameraBoom->SetupAttachment(RootComponent);
-	// High and centred: the opponent's whole silhouette must clear the player's head.
-	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 150.f));
-	CameraBoom->TargetArmLength = 600.f;
+	// REFERENCE_SPEC, G: the camera looks at a point 150 cm above the player's feet (the capsule's
+	// centre is at 96) from 450 cm away, with a 70 degree field of view.
+	CameraBoom->SetRelativeLocation(FVector(0.f, 0.f, 54.f));
+	CameraBoom->TargetArmLength = 450.f;
+	// Shifted right, so the player stands left of the centre and the opponent is not behind him.
+	CameraBoom->SocketOffset = FVector(0.f, 45.f, 0.f);
 	CameraBoom->bUsePawnControlRotation = true;
 	// Section 7: a probe of 12 to 20 cm keeps the camera out of walls, lag takes the jitter out.
 	CameraBoom->ProbeSize = 16.f;
 	CameraBoom->bEnableCameraLag = true;
-	CameraBoom->CameraLagSpeed = 12.f;
+	CameraBoom->CameraLagSpeed = 11.f;
+	CameraBoom->bEnableCameraRotationLag = true;
+	CameraBoom->CameraRotationLagSpeed = 9.f;
 
 	Camera = CreateDefaultSubobject<UCameraComponent>(TEXT("Camera"));
 	Camera->SetupAttachment(CameraBoom, USpringArmComponent::SocketName);
+	Camera->SetFieldOfView(70.f);
 
+}
+
+UCombatantData* ADuelPlayerCharacter::LoadDefaultData() const
+{
+	return UDuelSettings::Get().PlayerData.LoadSynchronous();
 }
 
 void ADuelPlayerCharacter::BeginPlay()
 {
-	if (!Combat->Data)
-	{
-		Combat->Data = UDuelSettings::Get().PlayerData.LoadSynchronous();
-	}
-
-	// Body and weapon from data, before components begin play.
-	const UCombatantData& Data = Combat->GetData();
-	if (Data.BodyMesh)
-	{
-		GetMesh()->SetSkeletalMesh(Data.BodyMesh);
-		GetMesh()->SetAnimInstanceClass(Data.AnimClass);
-	}
-	// Windows are read from the montage position, so combat ticks after the mesh has advanced it.
-	Combat->AddTickPrerequisiteComponent(GetMesh());
-	WeaponTrace->SetMesh(GetMesh());
-	WeaponTrace->BaseSocket = Data.WeaponBaseSocket;
-	WeaponTrace->MidSocket = Data.WeaponMidSocket;
-	WeaponTrace->TipSocket = Data.WeaponTipSocket;
-	WeaponTrace->Radius = Data.WeaponTraceRadius;
-
 	Super::BeginPlay();
 
 	SpawnTransform = GetActorTransform();
@@ -155,8 +146,17 @@ void ADuelPlayerCharacter::Tick(float DeltaTime)
 	// the legs play the directional locomotion under the guard's upper-body pose.
 	const bool bGuarding = Combat->IsGuardHeld();
 	const bool bStrafe = Target || bGuarding;
-	Movement->bOrientRotationToMovement = !bStrafe;
-	Movement->bUseControllerDesiredRotation = bStrafe;
+	// During an action the body turns only as far as the action's tracking windows allow
+	// (REFERENCE_SPEC, H): freely in the wind-up, slowly up to the end of the damage window,
+	// not at all in the recovery. The movement component keeps its hands off meanwhile.
+	const bool bActing = Combat->IsActionActive();
+	Movement->bOrientRotationToMovement = !bStrafe && !bActing;
+	Movement->bUseControllerDesiredRotation = bStrafe && !bActing;
+	if (bActing)
+	{
+		const AActor* Aim = GetAttackTarget();
+		TurnTowards(Aim ? Aim->GetActorLocation() - GetActorLocation() : MoveWorld, Combat->GetTrackingRate(), DeltaTime);
+	}
 	Movement->RotationRate.Yaw = bStrafe ? LockedTurnRate : FreeTurnRate;
 	Movement->MaxWalkSpeed = bGuarding ? GuardWalkSpeed : Target ? StrafeSpeed : RunSpeed;
 
@@ -168,6 +168,30 @@ void ADuelPlayerCharacter::Tick(float DeltaTime)
 	// shortcut: the pack's materials have no fade parameter, so the body is switched off instead
 	// of dimmed; upgrade with the final character's materials.
 	GetMesh()->SetRenderInMainPass(Arm > HideBodyArm);
+}
+
+AActor* ADuelPlayerCharacter::GetAttackTarget() const
+{
+	if (AActor* Locked = LockOn->GetTarget())
+	{
+		return Locked;
+	}
+	// Where the player steers; with the stick at rest, where the body faces.
+	const FVector Steer = MoveWorld.IsNearlyZero() ? GetActorForwardVector() : MoveWorld.GetSafeNormal2D();
+	const float MinCos = FMath::Cos(FMath::DegreesToRadians(SoftTargetHalfAngle));
+	AActor* Best = nullptr;
+	double BestDistSq = FMath::Square(static_cast<double>(SoftTargetRange));
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		const UCombatComponent* Other = *It != this ? It->FindComponentByClass<UCombatComponent>() : nullptr;
+		const FVector To = It->GetActorLocation() - GetActorLocation();
+		if (Other && !Other->IsDead() && To.SizeSquared2D() < BestDistSq && FVector::DotProduct(Steer, To.GetSafeNormal2D()) >= MinCos)
+		{
+			BestDistSq = To.SizeSquared2D();
+			Best = *It;
+		}
+	}
+	return Best;
 }
 
 void ADuelPlayerCharacter::ToggleLockOn()
@@ -254,6 +278,13 @@ void ADuelPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 
 void ADuelPlayerCharacter::Request(EActionInput Input)
 {
+	if (Input == EActionInput::Dodge && !LockOn->IsLocked() && !Combat->IsGuardHeld() && !Combat->IsActionActive() && !MoveWorld.IsNearlyZero())
+	{
+		// Free movement: the step goes where the stick points, body first (section 2.5). Locked
+		// on or guarding, the body keeps its facing and the step is one of four directions.
+		SetActorRotation(FRotator(0.f, MoveWorld.Rotation().Yaw, 0.f));
+		Combat->SetMoveIntent(FVector2D(0.f, 1.f));
+	}
 	Combat->TryActivateOrBuffer(Input, Combat->GetMoveIntent());
 }
 
@@ -263,6 +294,7 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 	// The stick is read against the camera; combat wants it against the body.
 	const FRotationMatrix CameraYaw(FRotator(0.f, GetControlRotation().Yaw, 0.f));
 	const FVector World = CameraYaw.GetUnitAxis(EAxis::X) * Axis.Y + CameraYaw.GetUnitAxis(EAxis::Y) * Axis.X;
+	MoveWorld = World;
 	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(World);
 	Combat->SetMoveIntent(FVector2D(Local.Y, Local.X));
 	if (Combat->IsActionActive() || Combat->IsPostureBroken())
@@ -286,6 +318,7 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 
 void ADuelPlayerCharacter::StopMoving(const FInputActionValue& Value)
 {
+	MoveWorld = FVector::ZeroVector;
 	Combat->SetMoveIntent(FVector2D::ZeroVector);
 }
 

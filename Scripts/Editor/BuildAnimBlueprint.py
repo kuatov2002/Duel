@@ -1,4 +1,4 @@
-"""Builds ABP_Duelist, the fighter Anim Blueprint. Run through the editor's MCP Python tool
+"""Builds ABP_Fighter, the Anim Blueprint of both fighters (they share the Manny skeleton). Run through the editor's MCP Python tool
 (it uses `await call_tool`). Safe to re-run: it does nothing if the graph is already built.
 
 The graph, from left to right:
@@ -20,10 +20,15 @@ The graph, from left to right:
    they produce the same pose; the cost is one extra blend space evaluation.
  - There is no state machine: jump take-off and landing are montages played from code
    (ADuelPlayerCharacter::OnJumped / Landed), the time in the air is the looping fall pose here.
+ - Which fighter uses it is set in the data assets by BuildPlayerActions.py.
 """
 T = 'BlueprintToolsets.BlueprintToolset.'
-PATH = '/Game/Duel/Characters/ABP_Duelist'
-SKELETON = '/Game/ParagonGreystone/Characters/Heroes/Greystone/Meshes/Greystone_Skeleton'
+NAME = 'ABP_Fighter'
+PATH = '/Game/Duel/Characters/' + NAME
+SKELETON = '/Game/Characters/Mannequins/Meshes/SK_Mannequin'
+# Built by BuildManny.py from the template's 8-way walk and jog clips.
+BLEND_SPACE = 'BS_Duel_Locomotion'
+FALL_CLIP = 'MM_Fall_Loop'
 eal = unreal.EditorAssetLibrary
 
 
@@ -47,7 +52,7 @@ if not eal.does_asset_exist(PATH):
     factory = unreal.AnimBlueprintFactory()
     factory.set_editor_property('target_skeleton', eal.load_asset(SKELETON))
     factory.set_editor_property('parent_class', unreal.DuelAnimInstance)
-    unreal.AssetToolsHelpers.get_asset_tools().create_asset('ABP_Duelist', '/Game/Duel/Characters', unreal.AnimBlueprint, factory)
+    unreal.AssetToolsHelpers.get_asset_tools().create_asset(NAME, '/Game/Duel/Characters', unreal.AnimBlueprint, factory)
 
 blueprint = eal.load_asset(PATH)
 graphs = {g['refPath'].split(':')[-1]: resolve(g) for g in await call_tool(T + 'ListGraphs', blueprint=blueprint)}
@@ -56,7 +61,7 @@ existing = [resolve(n) for n in await call_tool(T + 'FindNodes', graph=graph)]
 root = [n for n in existing if n.get_class().get_name() == 'AnimGraphNode_Root'][0]
 
 if len(existing) > 1:
-    result = 'ABP_Duelist already has a graph; nothing done'
+    result = NAME + ' already has a graph; nothing done'
 else:
     direction = await create(graph, 'Variables|Locomotion|GetDirection', -1500, 100)
     speed = await create(graph, 'Variables|Locomotion|GetSpeed', -1500, 180)
@@ -64,8 +69,8 @@ else:
 
     async def locomotion_pose(y):
         """Ground strafing blended with the fall pose by bIsInAir. Returns the blend node."""
-        ground = await create(graph, "Animation|BlendSpaces|BlendspacePlayer'Greystone_Locomotion_BS'", -1150, y)
-        falling = await create(graph, "Animation|Sequences|Play'Jump_Fall'", -1150, y + 220)
+        ground = await create(graph, "Animation|BlendSpaces|BlendspacePlayer'%s'" % BLEND_SPACE, -1150, y)
+        falling = await create(graph, "Animation|Sequences|Play'%s'" % FALL_CLIP, -1150, y + 220)
         blend = await create(graph, 'Animation|Blends|BlendPosesbybool', -800, y + 80)
         await connect(direction, 0, ground, 0)   # X = Direction
         await connect(speed, 0, ground, 1)       # Y = Speed
@@ -107,9 +112,4 @@ else:
 
     await call_tool(T + 'CompileBlueprint', blueprint=blueprint)
     eal.save_asset(PATH, only_if_is_dirty=False)
-    result = 'ABP_Duelist built'
-
-# The player uses it; the pack's own Anim Blueprint is no longer referenced by anything of ours.
-player = eal.load_asset('/Game/Duel/Data/DA_Player')
-player.set_editor_property('anim_class', unreal.load_object(None, PATH + '.ABP_Duelist_C'))
-eal.save_asset('/Game/Duel/Data/DA_Player')
+    result = NAME + ' built'

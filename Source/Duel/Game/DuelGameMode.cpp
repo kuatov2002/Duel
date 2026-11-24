@@ -3,6 +3,7 @@
 #include "Combat/CombatComponent.h"
 #include "Game/DuelDebugHUD.h"
 #include "Game/DuelPlayerCharacter.h"
+#include "Game/FeelCapture.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "Misc/FileHelper.h"
@@ -24,6 +25,12 @@ void ADuelGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 		? APlayerBotController::StaticClass()
 		: APlayerController::StaticClass();
 	Super::InitGame(MapName, Options, ErrorMessage);
+}
+
+void ADuelGameMode::StartPlay()
+{
+	Super::StartPlay();
+	AFeelCapture::StartIfRequested(GetWorld());
 }
 
 namespace

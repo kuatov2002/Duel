@@ -1,16 +1,13 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/Character.h"
+#include "Game/DuelFighter.h"
 #include "Combat/CombatTypes.h"
 #include "DuelPlayerCharacter.generated.h"
 
 class UCameraComponent;
-class UCombatComponent;
 class ULockOnComponent;
 class USpringArmComponent;
-class UStaticMeshComponent;
-class UWeaponTraceComponent;
 struct FInputActionValue;
 
 /**
@@ -18,25 +15,27 @@ struct FInputActionValue;
  * the placeholder mannequin is an asset change. Input only forwards requests to the combat component.
  */
 UCLASS()
-class DUEL_API ADuelPlayerCharacter : public ACharacter
+class DUEL_API ADuelPlayerCharacter : public ADuelFighter
 {
 	GENERATED_BODY()
 
 public:
 	ADuelPlayerCharacter();
 
-	UCombatComponent* GetCombat() const { return Combat; }
-	UWeaponTraceComponent* GetWeaponTrace() const { return WeaponTrace; }
 	ULockOnComponent* GetLockOn() const { return LockOn; }
 	USpringArmComponent* GetCameraBoom() const { return CameraBoom; }
 	UCameraComponent* GetCamera() const { return Camera; }
 
 	virtual void Tick(float DeltaTime) override;
 
+	/** The locked target, or without a lock the nearest fighter in a cone around where the player steers. */
+	virtual AActor* GetAttackTarget() const override;
+
 	virtual void Landed(const FHitResult& Hit) override;
 
 protected:
 	virtual void BeginPlay() override;
+	virtual UCombatantData* LoadDefaultData() const override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
 	virtual void OnJumped_Implementation() override;
@@ -48,12 +47,6 @@ private:
 	void Request(EActionInput Input);
 	void ToggleLockOn();
 	void HandleCombatReset();
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UCombatComponent> Combat;
-
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UWeaponTraceComponent> WeaponTrace;
 
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<ULockOnComponent> LockOn;
@@ -68,4 +61,6 @@ private:
 	/** Game time until which the stick is ignored after touching down. */
 	double LandingLockUntil = 0.0;
 	float BaseFieldOfView = 90.f;
+	/** The stick as a world direction; zero when it is at rest. */
+	FVector MoveWorld = FVector::ZeroVector;
 };

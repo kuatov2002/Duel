@@ -9,7 +9,9 @@ class UActionData;
 class UAnimInstance;
 class UAnimMontage;
 class UCurveFloat;
+class UMaterialInterface;
 class USkeletalMesh;
+class UStaticMesh;
 
 /**
  * Per-character combat numbers. Class defaults are the player's starting values from
@@ -30,6 +32,28 @@ public:
 
 	UPROPERTY(EditAnywhere, Category = "Body")
 	TSubclassOf<UAnimInstance> AnimClass;
+
+	/** Replace the mesh's materials slot by slot; empty keeps the mesh's own. This is how the boss gets its colour. */
+	UPROPERTY(EditAnywhere, Category = "Body")
+	TArray<TObjectPtr<UMaterialInterface>> BodyMaterials;
+
+	/** Scale of the whole fighter: body, capsule and reach. */
+	UPROPERTY(EditAnywhere, Category = "Body", meta = (ClampMin = 0.1))
+	float BodyScale = 1.f;
+
+	/** The sword, attached to WeaponSocket on the body. */
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	TObjectPtr<UStaticMesh> WeaponMesh;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
+	FName WeaponSocket = TEXT("Weapon");
+
+	UPROPERTY(EditAnywhere, Category = "Body|Weapon", meta = (ClampMin = 0.1))
+	float WeaponScale = 1.f;
+
+	/** Upper-body pose held whenever no other montage plays: sword at the ready. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> StanceMontage;
 
 	/** Sockets (or bones) along the blade, used by the weapon trace. */
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon")

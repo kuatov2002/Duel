@@ -22,9 +22,11 @@ class DUEL_API UMontageRetime : public UBlueprintFunctionLibrary
 
 public:
 	/**
-	 * Knots are (real seconds, clip seconds), ascending, the first at real time 0. The montage
-	 * becomes one piece of the clip per pair of neighbouring knots. Editor only.
+	 * Knots are (real seconds, clip seconds), ascending. The montage becomes one piece of the
+	 * clip per pair of neighbouring knots. With bAppend the pieces are added after what the
+	 * montage already holds (the knots' real times continue from there), which is how an attack
+	 * is joined to its separate recovery clip. Editor only.
 	 */
 	UFUNCTION(BlueprintCallable, Category = "Duel|Editor")
-	static void SetPieces(UAnimMontage* Montage, UAnimSequence* Clip, const TArray<FVector2D>& Knots);
+	static void SetPieces(UAnimMontage* Montage, UAnimSequence* Clip, const TArray<FVector2D>& Knots, bool bAppend = false);
 };

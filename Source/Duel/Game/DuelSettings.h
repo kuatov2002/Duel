@@ -23,8 +23,13 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Data")
 	TSoftObjectPtr<UCombatantData> PlayerData;
 
+	/** The greybox cube. Kept for the tests and bot runs that were built against it. */
 	UPROPERTY(Config, EditAnywhere, Category = "Data")
 	TSoftObjectPtr<UCombatantData> BossData;
+
+	/** The humanoid boss with the two-handed sword. */
+	UPROPERTY(Config, EditAnywhere, Category = "Data")
+	TSoftObjectPtr<UCombatantData> SwordBossData;
 
 	UPROPERTY(Config, EditAnywhere, Category = "Data")
 	TSoftObjectPtr<UDuelInputConfig> InputConfig;

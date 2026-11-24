@@ -14,7 +14,8 @@ enum class EBotStyle : uint8
 {
 	Timed,   // reacts to each wind-up and times a press, with human delay and error
 	Spammer, // mashes guard without looking at the attack
-	Turtle   // holds guard forever
+	Turtle,  // holds guard forever
+	Scripted // presses a fixed list of buttons at fixed times, for captures (-BotScript=<name>)
 };
 
 struct FBotProfile
@@ -63,11 +64,15 @@ protected:
 private:
 	void Inject(const UInputAction* Action, const FVector2D& Value);
 	void TickTimed(const AGreyboxBoss& Boss, double Now);
+	void TickScript(double Now);
 	float Gaussian();
 	void HandleHitResolved(const FHitResolution& Resolution);
 	void WriteSummary();
 
 	FBotProfile Profile;
+	/** Scripted style: which script, and which of its taps have been sent. */
+	FString ScriptName;
+	uint32 FiredSteps = 0;
 	FRandomStream Random;
 	float RunSeconds = 0.f;
 

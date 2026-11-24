@@ -53,7 +53,7 @@ public:
 
 	/** Fixed camera pitch while locked; the player sits in the lower third of the frame. */
 	UPROPERTY(EditAnywhere, Category = "Lock On", meta = (Units = "deg"))
-	float Pitch = -12.f;
+	float Pitch = -11.f;
 
 	/** One metre of distance costs as much as this many degrees off the centre of the screen. */
 	UPROPERTY(EditAnywhere, Category = "Lock On", meta = (ClampMin = 0))

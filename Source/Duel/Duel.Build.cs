@@ -17,6 +17,7 @@ public class Duel : ModuleRules
 			"EngineCameras",
 			"CascadeRuntime",
 			"AIModule",
+			"MotionWarping",
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",

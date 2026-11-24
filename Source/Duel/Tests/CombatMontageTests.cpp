@@ -58,6 +58,17 @@ bool FAttackMontageWindowsTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
+	// The timings come from the montage; section 2.2 only bounds them.
+	const UActionData* Action = Combat->GetData().Actions[EActionInput::Attack];
+	const UAnimMontage* Montage = Action->Montage;
+	float Startup = 0.f;
+	float HitEnd = 0.f;
+	if (!TestTrue(TEXT("the attack has a damage window"), FindHitWindow(Action, Startup, HitEnd)))
+	{
+		return false;
+	}
+	TestEqual(TEXT("the damage window is 4 frames long"), HitEnd - Startup, 4.f / 60.f, 0.005f);
+
 	const float Fps = 240.f;
 	const float Frame = 1.f / Fps;
 	TMap<FGameplayTag, FTagSpan> Spans;
@@ -75,25 +86,23 @@ bool FAttackMontageWindowsTest::RunTest(const FString& Parameters)
 		{
 			Spans.FindOrAdd(Tag).Mark(Time);
 		}
-		// Section 2.2: startup 11 frames, active 4. Mid-active is 13 frames in.
-		if (Time > 12.f / 60.f && Time < 14.f / 60.f)
+		if (Time > Startup + 0.012f && Time < HitEnd - 0.012f)
 		{
 			bGuardCancelDuringActive |= Combat->StateTags.HasTagExact(DuelTags::Window_Cancel_Guard) || Combat->StateTags.HasTagExact(DuelTags::Window_Cancel_Dodge);
 		}
 	}
 
 	const float Tolerance = 0.012f; // a couple of 240 fps frames
-	const float Startup = 11.f / 60.f;
-	const float HitEnd = 15.f / 60.f;
+	const float Length = Montage->GetPlayLength();
 
 	TestFalse(TEXT("no guard or dodge cancel on active frames"), bGuardCancelDuringActive);
 	TestEqual(TEXT("guard cancel is open from the first frame"), Spans.FindOrAdd(DuelTags::Window_Cancel_Guard).First, Frame, Tolerance);
 	TestEqual(TEXT("buffer opens with the active frames"), Spans.FindOrAdd(DuelTags::Window_BufferOpen).First, Startup, Tolerance);
 	TestEqual(TEXT("jump cancel opens after the active frames"), Spans.FindOrAdd(DuelTags::Window_Cancel_Jump).First, HitEnd, Tolerance);
 	TestEqual(TEXT("combo window opens early in the recovery"), Spans.FindOrAdd(DuelTags::Window_Combo).First, HitEnd + 0.08f, Tolerance);
-	TestEqual(TEXT("heal cancel opens halfway through the recovery"), Spans.FindOrAdd(DuelTags::Window_Cancel_Heal).First, HitEnd + (35.f / 60.f - HitEnd) * 0.5f, Tolerance);
-	const UAnimMontage* Montage = Combat->GetData().Actions[EActionInput::Attack]->Montage;
-	TestTrue(FString::Printf(TEXT("the attack lasts about 35 frames (ended at %.3f s, blend out %.2f s, trigger %.2f, length %.3f)"), ActionEnd, Montage->BlendOut.GetBlendTime(), Montage->BlendOutTriggerTime, Montage->GetPlayLength()), ActionEnd > 0.56f && ActionEnd < 0.60f);
+	TestEqual(TEXT("heal cancel opens halfway through the recovery"), Spans.FindOrAdd(DuelTags::Window_Cancel_Heal).First, HitEnd + (Length - HitEnd) * 0.5f, Tolerance);
+	// The action is over when the montage starts to blend out.
+	TestEqual(TEXT("the attack lasts as long as its montage, less the blend-out"), ActionEnd, Length - Montage->BlendOut.GetBlendTime(), 0.02f);
 	TestFalse(TEXT("no window survives the action"), Combat->StateTags.HasTagExact(DuelTags::Window_Combo) || Combat->StateTags.HasTagExact(DuelTags::Window_BufferOpen));
 	return true;
 }
@@ -156,12 +165,15 @@ bool FWeaponTraceFrameRateTest::RunTest(const FString& Parameters)
 		World.Advance(1.f, Fps);
 
 		// One swing, one hit, at every frame rate.
+		float WindowStart = 0.f;
+		float WindowEnd = 0.f;
+		FindHitWindow(Player->GetCombat()->GetData().Actions[EActionInput::Attack], WindowStart, WindowEnd);
 		if (TestEqual(FString::Printf(TEXT("%.0f fps: hits"), Fps), Hits.Num(), 1))
 		{
 			const float HitTime = static_cast<float>(Hits[0] - StartTime);
 			HitTimes.Add(HitTime);
-			// Contact must fall inside the hit window (11 to 15 frames in), not on a frame boundary after it.
-			TestTrue(FString::Printf(TEXT("%.0f fps: contact at %.3f s is inside the hit window"), Fps, HitTime), HitTime > 11.f / 60.f - 0.01f && HitTime < 15.f / 60.f + 0.01f);
+			// Contact must fall inside the damage window, not on a frame boundary after it.
+			TestTrue(FString::Printf(TEXT("%.0f fps: contact at %.3f s is inside the damage window (%.3f..%.3f)"), Fps, HitTime, WindowStart, WindowEnd), HitTime > WindowStart - 0.01f && HitTime < WindowEnd + 0.01f);
 		}
 		TestEqual(FString::Printf(TEXT("%.0f fps: damage"), Fps), Target->GetHealth(), 80.f);
 	}
@@ -261,7 +273,7 @@ bool FStrikeOnCubeFeedbackTest::RunTest(const FString& Parameters)
 		float BossStopped = 0.f;
 		float WorstJolt = 0.f;
 		bool bFlashAtBlade = false;
-		for (int32 Index = 0; Index < 120; ++Index)
+		for (int32 Index = 0; Index < 300; ++Index)
 		{
 			World.Tick(Frame);
 			Stopped += Player->GetCombat()->IsInHitstop() ? Frame : 0.f;

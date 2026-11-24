@@ -16,6 +16,7 @@ class DUEL_API ADuelGameMode : public AGameModeBase
 public:
 	ADuelGameMode();
 
+	virtual void StartPlay() override;
 	virtual void InitGame(const FString& MapName, const FString& Options, FString& ErrorMessage) override;
 
 	/** Called by the player pawn: starts logging its exchanges and watches for its death. */

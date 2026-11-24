@@ -1,0 +1,152 @@
+#include "Game/DuelFighter.h"
+#include "Animation/AnimInstance.h"
+#include "Animation/AnimMontage.h"
+#include "AnimNotifyState_MotionWarping.h"
+#include "Combat/ActionData.h"
+#include "Combat/CombatComponent.h"
+#include "Combat/CombatNotifies.h"
+#include "Combat/CombatantData.h"
+#include "Combat/WeaponTraceComponent.h"
+#include "Components/CapsuleComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Duel.h"
+#include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInterface.h"
+#include "MotionWarpingComponent.h"
+
+namespace
+{
+	const FName AttackWarpTarget(TEXT("AttackTarget"));
+	// REFERENCE_SPEC, H: the attacker stops this far from the target's capsule, and the warp
+	// adds at most this much to what the clip travels by itself.
+	constexpr float AttackStopDistance = 100.f;
+	constexpr float AttackMaxExtraTravel = 200.f;
+}
+
+ADuelFighter::ADuelFighter()
+{
+	PrimaryActorTick.bCanEverTick = true;
+
+	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
+	// The capsule is the hurtbox (section 5).
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
+
+	// Standard mannequin placement inside the capsule.
+	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));
+	GetMesh()->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Combat windows are driven by animation: it must tick even when the mesh is off screen or headless.
+	GetMesh()->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
+
+	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
+	WeaponTrace = CreateDefaultSubobject<UWeaponTraceComponent>(TEXT("WeaponTrace"));
+
+	WeaponMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("WeaponMesh"));
+	WeaponMesh->SetupAttachment(GetMesh());
+	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+
+	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
+}
+
+void ADuelFighter::BeginPlay()
+{
+	if (!Combat->Data)
+	{
+		Combat->Data = LoadDefaultData();
+	}
+
+	// Body and weapon from data, before components begin play.
+	const UCombatantData& Data = Combat->GetData();
+	if (Data.BodyMesh)
+	{
+		GetMesh()->SetSkeletalMesh(Data.BodyMesh);
+		GetMesh()->SetAnimInstanceClass(Data.AnimClass);
+	}
+	for (int32 Index = 0; Index < Data.BodyMaterials.Num(); ++Index)
+	{
+		GetMesh()->SetMaterial(Index, Data.BodyMaterials[Index]);
+	}
+	// The whole actor is scaled, capsule and sockets included, so reach grows with the body.
+	SetActorScale3D(FVector(Data.BodyScale));
+	if (Data.WeaponMesh)
+	{
+		WeaponMesh->SetStaticMesh(Data.WeaponMesh);
+		WeaponMesh->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, Data.WeaponSocket);
+		WeaponMesh->SetRelativeScale3D(FVector(Data.WeaponScale));
+	}
+
+	// Windows are read from the montage position, so combat ticks after the mesh has advanced it.
+	Combat->AddTickPrerequisiteComponent(GetMesh());
+	WeaponTrace->SetMesh(GetMesh());
+	WeaponTrace->BaseSocket = Data.WeaponBaseSocket;
+	WeaponTrace->MidSocket = Data.WeaponMidSocket;
+	WeaponTrace->TipSocket = Data.WeaponTipSocket;
+	WeaponTrace->Radius = Data.WeaponTraceRadius;
+
+	Super::BeginPlay();
+
+	Combat->OnActionStarted.AddUObject(this, &ADuelFighter::AimAttack);
+}
+
+void ADuelFighter::TurnTowards(const FVector& Direction, float DegreesPerSecond, float DeltaTime)
+{
+	if (DegreesPerSecond > 0.f && !Direction.IsNearlyZero())
+	{
+		SetActorRotation(FMath::RInterpConstantTo(GetActorRotation(), FRotator(0.f, Direction.Rotation().Yaw, 0.f), DeltaTime, DegreesPerSecond));
+	}
+}
+
+void ADuelFighter::AimAttack(const UActionData* Action)
+{
+	MotionWarping->RemoveWarpTarget(AttackWarpTarget);
+
+	// The montage says where the warp may act (the wind-up) and when the blade arrives.
+	const UAnimMontage* Montage = Action ? Action->Montage.Get() : nullptr;
+	float WarpEnd = -1.f;
+	float HitStart = -1.f;
+	for (const FAnimNotifyEvent& Event : Montage ? Montage->Notifies : TArray<FAnimNotifyEvent>())
+	{
+		if (Cast<UAnimNotifyState_MotionWarping>(Event.NotifyStateClass))
+		{
+			WarpEnd = Event.GetEndTriggerTime();
+		}
+		else if (Cast<UANS_HitWindow>(Event.NotifyStateClass) && HitStart < 0.f)
+		{
+			HitStart = Event.GetTriggerTime();
+		}
+	}
+	const AActor* Target = GetAttackTarget();
+	if (!Target || WarpEnd < 0.f || HitStart < 0.f)
+	{
+		return;
+	}
+
+	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+	const FVector Direction = ToTarget.GetSafeNormal2D();
+	// What the clip still travels between the end of the warp and the hit: the warp has to
+	// leave room for it, or the strike would end inside the target.
+	const auto Travel = [this, Montage, &Direction](float From, float To)
+	{
+		const FTransform World = GetMesh()->ConvertLocalRootMotionToWorld(Montage->ExtractRootMotionFromTrackRange(From, To, FAnimExtractContext()));
+		return static_cast<float>(FVector::DotProduct(World.GetTranslation(), Direction));
+	};
+	const float Wanted = ToTarget.Size2D() - Target->GetSimpleCollisionRadius() - AttackStopDistance - Travel(WarpEnd, HitStart);
+	const float Closing = FMath::Clamp(Wanted, 0.f, Travel(0.f, WarpEnd) + AttackMaxExtraTravel);
+	MotionWarping->AddOrUpdateWarpTargetFromLocation(AttackWarpTarget, GetActorLocation() + Direction * Closing);
+}
+
+void ADuelFighter::Tick(float DeltaTime)
+{
+	Super::Tick(DeltaTime);
+
+	// The ready stance: sword held up on the upper body whenever nothing else plays there, so
+	// every attack starts from the pose its clip was authored from.
+	// shortcut: held as a paused montage in the upper-body slot instead of a layer in the Anim
+	// Blueprint graph; move it into the graph when the graph gets an editor pass.
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (Anim && !Anim->GetCurrentActiveMontage() && !Combat->IsDead())
+	{
+		Combat->PlayReaction(Combat->GetData().StanceMontage, true);
+	}
+}

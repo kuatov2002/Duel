@@ -38,6 +38,7 @@ namespace
 			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f, true },
 			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f },
 			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f },
+			{ TEXT("Script"), EBotStyle::Scripted, 0.f, 0.f, 0.f, 0.f },
 		};
 		for (const FBotProfile& Candidate : Profiles)
 		{
@@ -47,6 +48,67 @@ namespace
 			}
 		}
 		return nullptr;
+	}
+}
+
+namespace
+{
+	/** One press of a script: what, when (seconds of game time), and for how long (0 = a tap). */
+	struct FScriptStep
+	{
+		float At;
+		float Hold;
+		TCHAR What; // A attack, G guard, D dodge, J jump, H heal, L lock-on, M move
+		FVector2D Stick;
+	};
+
+	// Fixed inputs for Scripts/FeelCapture.ps1: the same presses on the same frames every run,
+	// so a capture can be compared with the one before a change.
+	TConstArrayView<FScriptStep> FindScript(const FString& Name)
+	{
+		static const FScriptStep Combo[] = { { 1.0f, 0.f, 'A' }, { 1.5f, 0.f, 'A' }, { 1.85f, 0.f, 'A' } };
+		static const FScriptStep RunStop[] = { { 1.0f, 1.0f, 'M', FVector2D(0.f, 1.f) }, { 3.0f, 0.6f, 'M', FVector2D(1.f, 0.f) } };
+		static const FScriptStep Strafe[] = { { 0.7f, 0.f, 'L' }, { 1.2f, 0.9f, 'M', FVector2D(-1.f, 0.f) }, { 2.3f, 0.9f, 'M', FVector2D(1.f, 0.f) }, { 3.4f, 0.7f, 'M', FVector2D(0.f, -1.f) } };
+		static const FScriptStep Guard[] = { { 1.0f, 0.05f, 'G' }, { 1.6f, 0.05f, 'G' }, { 2.2f, 1.0f, 'G' } };
+		static const FScriptStep Steps[] = {
+			{ 0.7f, 0.f, 'L' },
+			{ 1.2f, 0.3f, 'M', FVector2D(0.f, -1.f) }, { 1.3f, 0.f, 'D' },
+			{ 2.1f, 0.3f, 'M', FVector2D(-1.f, 0.f) }, { 2.2f, 0.f, 'D' },
+			{ 3.0f, 0.3f, 'M', FVector2D(1.f, 0.f) }, { 3.1f, 0.f, 'D' },
+			{ 3.9f, 0.3f, 'M', FVector2D(0.f, 1.f) }, { 4.0f, 0.f, 'D' } };
+		// Walk up to the opponent, then strike.
+		static const FScriptStep Approach[] = { { 0.7f, 0.f, 'L' }, { 1.0f, 0.75f, 'M', FVector2D(0.f, 1.f) }, { 2.2f, 0.f, 'A' }, { 2.7f, 0.f, 'A' }, { 3.05f, 0.f, 'A' } };
+		if (Name == TEXT("Combo")) { return Combo; }
+		if (Name == TEXT("RunStop")) { return RunStop; }
+		if (Name == TEXT("Strafe")) { return Strafe; }
+		if (Name == TEXT("Guard")) { return Guard; }
+		if (Name == TEXT("Steps")) { return Steps; }
+		if (Name == TEXT("Approach")) { return Approach; }
+		return {};
+	}
+}
+
+void APlayerBotController::TickScript(double Now)
+{
+	const TConstArrayView<FScriptStep> Script = FindScript(ScriptName);
+	for (int32 Index = 0; Index < Script.Num(); ++Index)
+	{
+		const FScriptStep& Step = Script[Index];
+		const UInputAction* Action = Step.What == 'A' ? Input->AttackAction : Step.What == 'G' ? Input->GuardAction : Step.What == 'D' ? Input->DodgeAction
+			: Step.What == 'J' ? Input->JumpAction : Step.What == 'H' ? Input->HealAction : Step.What == 'L' ? Input->LockOnAction : Input->MoveAction;
+		const FVector2D Value = Step.What == 'M' ? Step.Stick : FVector2D(1.f, 0.f);
+		if (Step.Hold > 0.f)
+		{
+			if (Now >= Step.At && Now < Step.At + Step.Hold)
+			{
+				Inject(Action, Value);
+			}
+		}
+		else if (Now >= Step.At && !(FiredSteps & (1u << Index)))
+		{
+			FiredSteps |= 1u << Index;
+			Inject(Action, Value);
+		}
 	}
 }
 
@@ -76,6 +138,7 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 	Super::OnPossess(InPawn);
 
 	GetRequestedProfile(Profile);
+	FParse::Value(FCommandLine::Get(), TEXT("BotScript="), ScriptName);
 	Input = UDuelSettings::Get().InputConfig.LoadSynchronous();
 
 	int32 Seed = 1;
@@ -137,6 +200,12 @@ float APlayerBotController::Gaussian()
 void APlayerBotController::PlayerTick(float DeltaTime)
 {
 	const APawn* BotPawn = GetPawn();
+	if (BotPawn && Input && Profile.Style == EBotStyle::Scripted)
+	{
+		TickScript(GetWorld()->GetTimeSeconds());
+		Super::PlayerTick(DeltaTime);
+		return;
+	}
 	AGreyboxBoss* Boss = nullptr;
 	for (TActorIterator<AGreyboxBoss> It(GetWorld()); It; ++It)
 	{

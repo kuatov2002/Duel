@@ -1,4 +1,5 @@
 #include "Game/DuelDebugHUD.h"
+#include "Game/FeelCapture.h"
 #include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatDebug.h"
@@ -38,6 +39,12 @@ namespace
 void ADuelDebugHUD::DrawHUD()
 {
 	Super::DrawHUD();
+
+	if (const AFeelCapture* Capture = AFeelCapture::Get(GetWorld()); Capture && Canvas)
+	{
+		// Every captured frame carries its own number and state, so a sheet of frames reads without the log.
+		DrawText(Capture->DescribeFrame(), FLinearColor::Yellow, 40.f, Canvas->SizeY - 70.f, GEngine->GetLargeFont(), 2.2f);
+	}
 
 	const APawn* Pawn = GetOwningPawn();
 	const UCombatComponent* Player = Pawn ? Pawn->FindComponentByClass<UCombatComponent>() : nullptr;

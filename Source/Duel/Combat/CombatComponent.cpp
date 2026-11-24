@@ -5,7 +5,6 @@
 #include "Combat/CombatNotifies.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "GameFramework/RootMotionSource.h"
 #include "CascadeFunctionLibrary.h"
 #include "Particles/ParticleSystem.h"
 #include "Combat/CombatantData.h"
@@ -138,6 +137,12 @@ void UCombatComponent::PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame)
 	if (bHoldFirstFrame)
 	{
 		Anim->Montage_Pause(Montage);
+		// A held pose may be cut from a clip with root motion. While it is up it must not
+		// count as root motion, or the movement component would pin the capsule in place.
+		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
+		{
+			Instance->PushDisableRootMotion();
+		}
 	}
 }
 
@@ -767,27 +772,6 @@ void UCombatComponent::StartAction(const UActionData* Action, const FVector2D& D
 		EndDelegate.BindUObject(this, &UCombatComponent::HandleMontageEnded);
 		Anim->Montage_SetBlendingOutDelegate(EndDelegate, Action->Montage);
 	}
-	if (Character && Action->TravelDistance > 0.f)
-	{
-		// The clip stays in place; the capsule is pushed at constant speed in the chosen direction.
-		// The body's own frame, not the camera's: without lock-on the two differ, and a lunge
-		// must go where the fighter faces.
-		const float Yaw = Character->GetActorRotation().Yaw;
-		const FVector2D Stick = (!Action->bTravelAlongInput || ActionDirection.IsNearlyZero()) ? FVector2D(0.f, 1.f) : ActionDirection.GetSafeNormal();
-		const FRotationMatrix Basis(FRotator(0.f, Yaw, 0.f));
-		const FVector WorldDirection = Basis.GetUnitAxis(EAxis::X) * Stick.Y + Basis.GetUnitAxis(EAxis::Y) * Stick.X;
-
-		const TSharedPtr<FRootMotionSource_ConstantForce> Travel = MakeShared<FRootMotionSource_ConstantForce>();
-		Travel->InstanceName = TEXT("ActionTravel");
-		Travel->AccumulateMode = ERootMotionAccumulateMode::Override;
-		Travel->Priority = 5;
-		Travel->Force = WorldDirection * (Action->TravelDistance / Action->TravelDuration);
-		Travel->Duration = Action->TravelDuration;
-		Travel->FinishVelocityParams.Mode = ERootMotionFinishVelocityMode::SetVelocity;
-		Travel->FinishVelocityParams.SetVelocity = FVector::ZeroVector;
-		Character->GetCharacterMovement()->ApplyRootMotionSource(Travel);
-	}
-
 	OnActionStarted.Broadcast(Action);
 	// Windows that start at the first frame (cancel into guard, for one) are open at once.
 	bStartingAction = true;
@@ -867,7 +851,6 @@ void UCombatComponent::ClearActionState()
 	if (ACharacter* Character = Cast<ACharacter>(GetOwner()))
 	{
 		Character->SetAnimRootMotionTranslationScale(1.f);
-		Character->GetCharacterMovement()->RemoveRootMotionSource(TEXT("ActionTravel"));
 	}
 }
 

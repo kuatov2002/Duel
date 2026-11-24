@@ -4,7 +4,10 @@
 
 #if WITH_DEV_AUTOMATION_TESTS
 
+#include "Animation/AnimMontage.h"
+#include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
+#include "Combat/CombatNotifies.h"
 #include "Combat/WeaponTraceComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/Engine.h"
@@ -76,6 +79,25 @@ struct FCombatTestWorld
 		return Combat;
 	}
 };
+
+/**
+ * The damage window marked on an action's montage, in real seconds from the start of the action.
+ * Tests of the real assets read their timings from the markup instead of repeating numbers:
+ * what they check is that the game does what the montage says.
+ */
+inline bool FindHitWindow(const UActionData* Action, float& OutStart, float& OutEnd)
+{
+	for (const FAnimNotifyEvent& Event : Action && Action->Montage ? Action->Montage->Notifies : TArray<FAnimNotifyEvent>())
+	{
+		if (Cast<UANS_HitWindow>(Event.NotifyStateClass))
+		{
+			OutStart = (Event.GetTriggerTime() - Action->MontageStartTime) / Action->PlayRate;
+			OutEnd = (Event.GetEndTriggerTime() - Action->MontageStartTime) / Action->PlayRate;
+			return true;
+		}
+	}
+	return false;
+}
 
 inline FString OutcomeToString(EHitOutcome Outcome)
 {
