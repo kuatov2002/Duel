@@ -55,6 +55,22 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TObjectPtr<UAnimMontage> StanceMontage;
 
+	/** The bones the procedural flick and recoil turn, parents first (UDuelReactionComponent). */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TArray<FReactionBone> ReactionBones;
+
+	/** Played when this fighter is thrown back: its last blow was deflected. */
+	UPROPERTY(EditAnywhere, Category = "Reactions")
+	TObjectPtr<UActionData> RepelledAction;
+
+	/** A blow into this fighter's plain block bounces the attacker's weapon back. */
+	UPROPERTY(EditAnywhere, Category = "Reactions")
+	bool bGuardBouncesBlades = false;
+
+	/** The attacks an AI picks from. Empty for the player. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TArray<TObjectPtr<UActionData>> AttackSet;
+
 	/** Sockets (or bones) along the blade, used by the weapon trace. */
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
 	FName WeaponBaseSocket = TEXT("WeaponBase");
@@ -207,6 +223,17 @@ public:
 	/** Full frontal sector in which guard and deflect work. */
 	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 0, ClampMax = 360, Units = "deg"))
 	float GuardArcDegrees = 140.f;
+
+	/** A tap is a deflect window and then a guard that stays up this long after the press (REFERENCE_SPEC, A). */
+	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 0, Units = "s"))
+	float TapGuardSeconds = 0.6f;
+
+	/** A deflect this soon after the previous one costs the attacker more posture (REFERENCE_SPEC, D). */
+	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 0, Units = "s"))
+	float DeflectChainSeconds = 1.f;
+
+	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 1))
+	float DeflectChainMultiplier = 1.25f;
 
 	/** Fraction of damage that leaks through a plain guard. */
 	UPROPERTY(EditAnywhere, Category = "Deflect", meta = (ClampMin = 0, ClampMax = 1))

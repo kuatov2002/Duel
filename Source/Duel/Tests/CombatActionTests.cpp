@@ -284,7 +284,7 @@ bool FInputBufferTest::RunTest(const FString& Parameters)
 	Rig.World.Advance(0.1f);
 	Combat->OpenWindow(DuelTags::Window_Cancel_Guard);
 	TestFalse(TEXT("queued guard tap: attack cancelled"), Combat->IsActionActive());
-	TestFalse(TEXT("queued guard tap: not holding"), Combat->IsGuardHeld());
+	TestTrue(TEXT("queued guard tap: the tap's short guard is up"), Combat->IsGuardHeld());
 	FAttackData Hit;
 	Hit.HitTime = Rig.World.Now() + 0.05;
 	TestOutcome(*this, TEXT("queued guard tap deflects from the moment it runs"), Combat->ResolveIncomingHit(Hit).Outcome, EHitOutcome::PerfectDeflect);

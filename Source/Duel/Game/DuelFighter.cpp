@@ -6,6 +6,7 @@
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatNotifies.h"
 #include "Combat/CombatantData.h"
+#include "Combat/ContactFeedbackComponent.h"
 #include "Combat/WeaponTraceComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -13,6 +14,7 @@
 #include "Duel.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
+#include "Game/DuelReactionComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "MotionWarpingComponent.h"
 
@@ -47,6 +49,8 @@ ADuelFighter::ADuelFighter()
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
+	Reaction = CreateDefaultSubobject<UDuelReactionComponent>(TEXT("Reaction"));
+	ContactFeedback = CreateDefaultSubobject<UContactFeedbackComponent>(TEXT("ContactFeedback"));
 }
 
 void ADuelFighter::BeginPlay()
@@ -87,6 +91,11 @@ void ADuelFighter::BeginPlay()
 	Super::BeginPlay();
 
 	Combat->OnActionStarted.AddUObject(this, &ADuelFighter::AimAttack);
+	Combat->OnGuardPressed.AddWeakLambda(this, [this]()
+	{
+		Reaction->AddFlick(NextFlickSide);
+		NextFlickSide = -NextFlickSide;
+	});
 }
 
 void ADuelFighter::TurnTowards(const FVector& Direction, float DegreesPerSecond, float DeltaTime)

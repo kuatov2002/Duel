@@ -78,7 +78,7 @@ AFeelCapture* AFeelCapture::Start(UWorld* World, const FString& InName, int32 In
 	return Capture;
 }
 
-const AFeelCapture* AFeelCapture::Get(const UWorld* World)
+AFeelCapture* AFeelCapture::Get(const UWorld* World)
 {
 	for (TActorIterator<AFeelCapture> It(World); It; ++It)
 	{

@@ -72,6 +72,14 @@ struct FAttackData
 
 	/** World point where the weapon touched the hurtbox, for the flash and sparks. Zero = not known. */
 	FVector ContactPoint = FVector::ZeroVector;
+
+	/** The attacker's blade at contact, in world space, and how fast its point was moving. Zero = not known. */
+	FVector BladeBase = FVector::ZeroVector;
+	FVector BladeTip = FVector::ZeroVector;
+	FVector TipVelocity = FVector::ZeroVector;
+
+	/** The last damage window of its action: deflecting it throws the attacker back (REFERENCE_SPEC, C). */
+	bool bLastOfSeries = false;
 };
 
 USTRUCT(BlueprintType)
@@ -140,4 +148,62 @@ struct FOutcomeFeedback
 	/** Flash radius in cm. 0 = no flash. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0, Units = "cm"))
 	float FlashSize = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0))
+	float Volume = 1.f;
+
+	/** Pitch before the random 5% either way. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0.1))
+	float Pitch = 1.f;
+
+	/** Pad rumble, 0 to 1, and how long it lasts. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0, ClampMax = 1))
+	float Rumble = 0.f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Feedback", meta = (ClampMin = 0, Units = "s"))
+	float RumbleSeconds = 0.08f;
+};
+
+/** A bone of the sword arm and the share of the procedural reaction it takes. List parents before children. */
+USTRUCT(BlueprintType)
+struct FReactionBone
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Reaction")
+	FName Bone;
+
+	UPROPERTY(EditAnywhere, Category = "Reaction")
+	float Weight = 1.f;
+};
+
+/**
+ * One contact between two fighters, as both of them receive it in the same frame
+ * (UCombatComponent::ReceiveContact). Hitstop, sparks, sound, shake, rumble, weapon recoil and
+ * the HUD all react to this and to nothing else.
+ */
+struct FDeflectEvent
+{
+	TWeakObjectPtr<AActor> Attacker;
+	TWeakObjectPtr<AActor> Defender;
+
+	EHitOutcome Grade = EHitOutcome::Hit;
+	/** None for a blow. "PostureBreak" or "Deathblow" for the two big moments, which have no blade. */
+	FName Moment;
+
+	FVector ContactPoint = FVector::ZeroVector;
+	/** From the defender towards the attacker. */
+	FVector Normal = FVector::ZeroVector;
+	FVector AttackerBladeBase = FVector::ZeroVector;
+	FVector AttackerBladeTip = FVector::ZeroVector;
+	FVector AttackerTipVelocity = FVector::ZeroVector;
+	double Time = 0.0;
+
+	bool bLastOfSeries = false;
+	bool bAutoDeflected = false;
+	/** The defender's block throws blades back (the boss's does, the player's does not). */
+	bool bGuardBouncesBlade = false;
+
+	/** The row of the defender's feedback table for this outcome. */
+	FOutcomeFeedback Feedback;
 };

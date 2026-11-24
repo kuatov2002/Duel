@@ -5,13 +5,9 @@
 #include "Combat/CombatNotifies.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "CascadeFunctionLibrary.h"
-#include "Particles/ParticleSystem.h"
 #include "Combat/CombatantData.h"
 #include "Combat/CombatDebug.h"
 #include "Combat/DuelGameplayTags.h"
-#include "Combat/DuelHitCameraShake.h"
-#include "Combat/OutcomeFlash.h"
 #include "Curves/CurveFloat.h"
 #include "Engine/World.h"
 #include "GameFramework/Pawn.h"
@@ -90,6 +86,9 @@ void UCombatComponent::ResetCombatState()
 	SpamCount = 0;
 	LastPostureDamageGameTime = -1.e9;
 	PostureBrokenUntilGameTime = 0.0;
+	LastDeflectGameTime = -1.e9;
+	LastGuardPressGameTime = -1.e9;
+	bGuardLingers = false;
 	HitstopEndRealTime = 0.0;
 	GetOwner()->CustomTimeDilation = 1.f;
 	RecentExchanges.Reset();
@@ -160,6 +159,7 @@ void UCombatComponent::SetGuarding(bool bGuarding)
 		}
 	}
 	bGuardHeld = bGuarding;
+	bGuardLingers = bGuardLingers && bGuarding;
 	if (bGuarding)
 	{
 		StateTags.AddTag(DuelTags::State_Guarding);
@@ -206,6 +206,8 @@ void UCombatComponent::PressGuard()
 			OnExchangeAmended.Broadcast(Last);
 		}
 	}
+	LastGuardPressGameTime = Now;
+	OnGuardPressed.Broadcast();
 }
 
 void UCombatComponent::HoldGuard(bool bHold)
@@ -217,6 +219,13 @@ void UCombatComponent::HoldGuard(bool bHold)
 void UCombatComponent::ReleaseGuard()
 {
 	bGuardInputDown = false;
+	// A tap is a deflect window and then a short guard: the guard outlives the button until
+	// TapGuardSeconds after the press (REFERENCE_SPEC, A). Tick drops it.
+	if (bGuardHeld && GameTime() < LastGuardPressGameTime + GetData().TapGuardSeconds)
+	{
+		bGuardLingers = true;
+		return;
+	}
 	SetGuarding(false);
 }
 
@@ -323,8 +332,11 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		AddPosture(bPerfect ? D.PostureOnPerfectDeflect : D.PostureOnLateDeflect, !bPerfect);
 		if (AttackerCombat)
 		{
-			AttackerCombat->AddPosture(bPerfect ? D.AttackerPostureOnPerfectDeflect : D.AttackerPostureOnLateDeflect, true);
+			// Deflects in quick succession press harder (REFERENCE_SPEC, D).
+			const float Chain = Result.HitTime - LastDeflectGameTime <= D.DeflectChainSeconds ? D.DeflectChainMultiplier : 1.f;
+			AttackerCombat->AddPosture((bPerfect ? D.AttackerPostureOnPerfectDeflect : D.AttackerPostureOnLateDeflect) * Chain, true);
 		}
+		LastDeflectGameTime = Result.HitTime;
 		// Success clears the spam penalty and spends the press, so a fast series is deflected
 		// by rhythmic presses while one press cannot answer two hits.
 		SpamCount = 0;
@@ -400,7 +412,19 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 				Contact += (Attacker->GetActorLocation() - Contact).GetSafeNormal2D() * 70.f;
 			}
 		}
-		PlayFeedback(*OutcomeFeedback, AttackerCombat, Contact);
+		FDeflectEvent Event;
+		Event.Attacker = Attacker;
+		Event.Grade = Result.Outcome;
+		Event.ContactPoint = Contact;
+		Event.Normal = Attacker ? (Attacker->GetActorLocation() - GetOwner()->GetActorLocation()).GetSafeNormal2D() : FVector::ZeroVector;
+		Event.AttackerBladeBase = Attack.BladeBase;
+		Event.AttackerBladeTip = Attack.BladeTip;
+		Event.AttackerTipVelocity = Attack.TipVelocity;
+		Event.bLastOfSeries = Attack.bLastOfSeries;
+		Event.bAutoDeflected = Result.bAutoDeflected;
+		Event.bGuardBouncesBlade = D.bGuardBouncesBlades;
+		Event.Feedback = *OutcomeFeedback;
+		SendContact(Event, AttackerCombat);
 	}
 
 	RecentExchanges.Add(Result);
@@ -449,7 +473,11 @@ void UCombatComponent::BreakPosture()
 	PlayReaction(GetData().PostureBreakMontage);
 	StateTags.AddTag(DuelTags::State_PostureBroken);
 	PostureBrokenUntilGameTime = GameTime() + GetData().PostureBreakDuration;
-	PlayFeedback(GetData().PostureBreakFeedback, nullptr, GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 60.f));
+	FDeflectEvent Event;
+	Event.Moment = TEXT("PostureBreak");
+	Event.ContactPoint = GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 60.f);
+	Event.Feedback = GetData().PostureBreakFeedback;
+	SendContact(Event, nullptr);
 	OnPostureBroken.Broadcast();
 }
 
@@ -465,33 +493,24 @@ void UCombatComponent::ApplyHitstop(float Seconds)
 	HitstopEndRealTime = FMath::Max(HitstopEndRealTime, RealTime() + Seconds);
 }
 
-void UCombatComponent::PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other, const FVector& Location)
+void UCombatComponent::SendContact(FDeflectEvent Event, UCombatComponent* Other)
 {
-	AOutcomeFlash::Spawn(GetWorld(), Location, Feedback.FlashColor, Feedback.FlashSize * DuelDebug::FlashScale());
-	if (Feedback.Particles)
+	// One event, both fighters, the same frame: the two sides of a contact cannot drift apart.
+	Event.Defender = GetOwner();
+	Event.Time = GameTime();
+	ReceiveContact(Event);
+	if (Other && Other != this)
 	{
-		UCascadeFunctionLibrary::SpawnEmitterAtLocation(this, Feedback.Particles, Location);
+		Other->ReceiveContact(Event);
 	}
+}
 
-	ApplyHitstop(Feedback.Hitstop);
-	if (Other)
-	{
-		Other->ApplyHitstop(Feedback.Hitstop);
-	}
-
-	if (Feedback.Sound)
-	{
-		UGameplayStatics::PlaySoundAtLocation(this, Feedback.Sound, Location, 1.f, FMath::FRandRange(0.95f, 1.05f));
-	}
-
-	const float Shake = Feedback.ShakeScale * DuelDebug::ShakeScale();
-	if (Shake > 0.f)
-	{
-		if (APlayerController* PlayerController = GetWorld()->GetFirstPlayerController())
-		{
-			PlayerController->ClientStartCameraShake(UDuelHitCameraShake::StaticClass(), Shake);
-		}
-	}
+void UCombatComponent::ReceiveContact(const FDeflectEvent& Event)
+{
+	// The same hitstop for both (REFERENCE_SPEC, B). What the contact looks and sounds like
+	// is up to whoever listens: UContactFeedbackComponent, the HUD.
+	ApplyHitstop(Event.Feedback.Hitstop);
+	OnContact.Broadcast(Event);
 }
 
 void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction)
@@ -532,6 +551,13 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 			SetGuarding(bGuardInputDown);
 		}
 		return;
+	}
+
+	if (bGuardLingers && (bGuardInputDown || Now >= LastGuardPressGameTime + D.TapGuardSeconds))
+	{
+		// The tap's guard has run out, or the button is held again and the guard is simply held.
+		bGuardLingers = false;
+		SetGuarding(bGuardInputDown);
 	}
 
 	if (bGuardInputDown && !bGuardHeld && !CurrentAction && !IsAirborne())
@@ -1036,7 +1062,12 @@ void UCombatComponent::ReceiveDeathblow(UCombatComponent* By)
 	Posture = 0.f;
 	HitsTakenInARow = 0;
 
-	PlayFeedback(D.DeathblowFeedback, By, GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 80.f));
+	FDeflectEvent Event;
+	Event.Moment = TEXT("Deathblow");
+	Event.Attacker = By ? By->GetOwner() : nullptr;
+	Event.ContactPoint = GetOwner()->GetActorLocation() + FVector(0.f, 0.f, 80.f);
+	Event.Feedback = D.DeathblowFeedback;
+	SendContact(Event, By);
 	if (D.DeathblowSlowMotionSeconds > 0.f)
 	{
 		GetWorld()->GetWorldSettings()->SetTimeDilation(D.DeathblowSlowMotion);

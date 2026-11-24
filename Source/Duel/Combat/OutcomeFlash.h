@@ -5,12 +5,10 @@
 #include "OutcomeFlash.generated.h"
 
 class UPointLightComponent;
-class UStaticMeshComponent;
 
 /**
- * Placeholder hit effect: a glowing ball with a light that shrinks out in a fraction of a
- * second. Colour and size come from the outcome's feedback data, so Perfect, Late, Guard and
- * Hit can be told apart at a glance. Replaced by Niagara sparks at the polish stage.
+ * The flash of light of a contact: a point light that fades in a fraction of a second. Colour
+ * and size come from the outcome's feedback data. The sparks themselves are particles.
  */
 UCLASS()
 class DUEL_API AOutcomeFlash : public AActor
@@ -26,9 +24,6 @@ public:
 	virtual void Tick(float DeltaTime) override;
 
 private:
-	UPROPERTY()
-	TObjectPtr<UStaticMeshComponent> Ball;
-
 	UPROPERTY()
 	TObjectPtr<UPointLightComponent> Light;
 

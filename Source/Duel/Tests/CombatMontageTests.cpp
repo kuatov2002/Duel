@@ -271,13 +271,16 @@ bool FStrikeOnCubeFeedbackTest::RunTest(const FString& Parameters)
 		const float Frame = 1.f / 240.f;
 		float Stopped = 0.f;
 		float BossStopped = 0.f;
+		bool bBlowOver = false;
 		float WorstJolt = 0.f;
 		bool bFlashAtBlade = false;
 		for (int32 Index = 0; Index < 300; ++Index)
 		{
 			World.Tick(Frame);
-			Stopped += Player->GetCombat()->IsInHitstop() ? Frame : 0.f;
-			BossStopped += BossCombat->IsInHitstop() ? Frame : 0.f;
+			// Only the stop of the player's own blow: the cube may land one of its own before the loop ends.
+			bBlowOver |= Stopped > 0.f && !Player->GetCombat()->IsInHitstop();
+			Stopped += !bBlowOver && Player->GetCombat()->IsInHitstop() ? Frame : 0.f;
+			BossStopped += !bBlowOver && BossCombat->IsInHitstop() ? Frame : 0.f;
 			WorstJolt = FMath::Max(WorstJolt, Boss->GetJoltDistance());
 			for (TActorIterator<AOutcomeFlash> It(World.World); It; ++It)
 			{

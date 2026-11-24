@@ -1,6 +1,7 @@
 #include "Greybox/GreyboxBoss.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatDebug.h"
+#include "Combat/ContactFeedbackComponent.h"
 #include "Combat/CombatantData.h"
 #include "Combat/DuelGameplayTags.h"
 #include "Combat/WeaponTraceComponent.h"
@@ -70,6 +71,7 @@ AGreyboxBoss::AGreyboxBoss()
 	Body->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 
 	Combat = CreateDefaultSubobject<UCombatComponent>(TEXT("Combat"));
+	CreateDefaultSubobject<UContactFeedbackComponent>(TEXT("ContactFeedback"));
 
 	// A1 from section 9.1: three quick cuts, announced 450 ms ahead, swinging from alternate sides.
 	FGreyboxAttack& Series = Attacks.AddDefaulted_GetRef();

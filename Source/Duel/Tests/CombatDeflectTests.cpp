@@ -72,7 +72,14 @@ bool FDeflectWindowsTest::RunTest(const FString& Parameters)
 	TestOutcome(*this, TEXT("151 ms after press"), Pair.PressThenHit(0.151).Outcome, EHitOutcome::LateDeflect);
 	TestOutcome(*this, TEXT("229 ms after press"), Pair.PressThenHit(0.229).Outcome, EHitOutcome::LateDeflect);
 	TestOutcome(*this, TEXT("231 ms after press, still holding"), Pair.PressThenHit(0.231, true).Outcome, EHitOutcome::Guard);
-	TestOutcome(*this, TEXT("231 ms after press, released"), Pair.PressThenHit(0.231, false).Outcome, EHitOutcome::Hit);
+	// A tap is a deflect window and then a guard until 0.6 s after the press (REFERENCE_SPEC, A).
+	TestOutcome(*this, TEXT("231 ms after a tap: the tap still guards"), Pair.PressThenHit(0.231, false).Outcome, EHitOutcome::Guard);
+	Pair.PressThenHit(10.0, false);
+	Pair.World.Advance(0.55f);
+	TestTrue(TEXT("0.55 s after a tap: guard still up"), Pair.Defender->IsGuardHeld());
+	Pair.World.Advance(0.1f);
+	TestFalse(TEXT("0.65 s after a tap: guard down"), Pair.Defender->IsGuardHeld());
+	TestOutcome(*this, TEXT("0.65 s after a tap"), Pair.Defender->ResolveIncomingHit(Pair.MakeAttack()).Outcome, EHitOutcome::Hit);
 	TestOutcome(*this, TEXT("tap still deflects after release"), Pair.PressThenHit(0.1, false).Outcome, EHitOutcome::PerfectDeflect);
 	TestOutcome(*this, TEXT("press 10 ms after contact"), Pair.PressThenHit(-0.010).Outcome, EHitOutcome::Hit);
 

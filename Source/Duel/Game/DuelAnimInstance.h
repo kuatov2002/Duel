@@ -2,7 +2,33 @@
 
 #include "CoreMinimal.h"
 #include "Animation/AnimInstance.h"
+#include "Animation/AnimInstanceProxy.h"
 #include "DuelAnimInstance.generated.h"
+
+/**
+ * Evaluates the anim graph, then adds the procedural reaction (flick, recoil) to a few bones.
+ *
+ * Why here and not as Modify Bone nodes in the graph: the rotation has to land after every
+ * montage slot, on a list of bones that is data, and this way the whole of it is a dozen lines
+ * of C++ next to the code that produces the rotation (DECISIONS, D34).
+ */
+USTRUCT()
+struct FDuelAnimInstanceProxy : public FAnimInstanceProxy
+{
+	GENERATED_BODY()
+
+	FDuelAnimInstanceProxy() = default;
+	explicit FDuelAnimInstanceProxy(UAnimInstance* Instance) : FAnimInstanceProxy(Instance) {}
+
+	/** Copied from the game thread before every update: bone, and the share of the rotation it takes. */
+	TArray<TPair<FName, float>> ReactionBones;
+	/** Rotation vector in degrees, in component space. */
+	FVector ReactionRotation = FVector::ZeroVector;
+
+protected:
+	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;
+	virtual bool Evaluate(FPoseContext& Output) override;
+};
 
 /**
  * Native parent of the fighter Anim Blueprint. It computes everything the anim graph reads,
@@ -31,4 +57,7 @@ public:
 
 	UPROPERTY(BlueprintReadOnly, Category = "Locomotion")
 	bool bIsInAir = false;
+
+protected:
+	virtual FAnimInstanceProxy* CreateAnimInstanceProxy() override { return new FDuelAnimInstanceProxy(this); }
 };

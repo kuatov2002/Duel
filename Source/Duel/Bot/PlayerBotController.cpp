@@ -69,7 +69,8 @@ namespace
 		static const FScriptStep Combo[] = { { 1.0f, 0.f, 'A' }, { 1.5f, 0.f, 'A' }, { 1.85f, 0.f, 'A' } };
 		static const FScriptStep RunStop[] = { { 1.0f, 1.0f, 'M', FVector2D(0.f, 1.f) }, { 3.0f, 0.6f, 'M', FVector2D(1.f, 0.f) } };
 		static const FScriptStep Strafe[] = { { 0.7f, 0.f, 'L' }, { 1.2f, 0.9f, 'M', FVector2D(-1.f, 0.f) }, { 2.3f, 0.9f, 'M', FVector2D(1.f, 0.f) }, { 3.4f, 0.7f, 'M', FVector2D(0.f, -1.f) } };
-		static const FScriptStep Guard[] = { { 1.0f, 0.05f, 'G' }, { 1.6f, 0.05f, 'G' }, { 2.2f, 1.0f, 'G' } };
+		// A tap, a second tap while the first one's guard is still up (the flick alone), then a hold.
+		static const FScriptStep Guard[] = { { 1.0f, 0.05f, 'G' }, { 1.3f, 0.05f, 'G' }, { 2.4f, 1.0f, 'G' } };
 		static const FScriptStep Steps[] = {
 			{ 0.7f, 0.f, 'L' },
 			{ 1.2f, 0.3f, 'M', FVector2D(0.f, -1.f) }, { 1.3f, 0.f, 'D' },

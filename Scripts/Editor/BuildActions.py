@@ -350,8 +350,24 @@ heal_timing = Timing(0.9, 0.0, 0.9)
 heal = make_action('Heal', make_montage('Heal', clip(CLIPS + 'Shared/Recall'), heal_timing, [(unreal.ANS_BufferOpen, 0.65, END, None)]), heal_timing, 'State.Healing')
 heal.set_editor_property('heal_fraction', 0.4)
 
-for action in attacks + steps + flinches + [knockdown, deathblow, heal]:
+# ----- Thrown back, REFERENCE_SPEC C: 0.5 s after the last blow of a series is deflected. No
+# clip of its own: the heaviest frontal hit reaction of the template plays under the procedural
+# recoil and the slide back (UDuelReactionComponent::PlayRepelled). No cancel windows.
+repelled_timing = Timing(0.5, 0.0, 0.7)
+repelled = make_action('Repelled', make_montage('Repelled', clip(MANNY_ANIMS + 'Rifle/HitReact/MM_HitReact_Front_Hvy_01'), repelled_timing, []), repelled_timing, 'State.Flinching')
+
+for action in attacks + steps + flinches + [knockdown, deathblow, heal, repelled]:
     eal.save_asset(action.get_path_name())
+
+
+def reaction_bones(pairs):
+    bones = []
+    for name, weight in pairs:
+        bone = unreal.ReactionBone()
+        bone.set_editor_property('bone', name)
+        bone.set_editor_property('weight', weight)
+        bones.append(bone)
+    return bones
 
 # ----- Boss posture regeneration by health, section 3: 1.0 above 75%, 0.6 down to 50%, 0.3 below.
 CURVE = '/Game/Duel/Data/C_BossPostureRegen'
@@ -387,6 +403,9 @@ player.set_editor_property('jump_land_montage', plain_montage('JumpLand', clip(M
 player.set_editor_property('flinch_action', flinches[0])
 player.set_editor_property('knockdown_action', knockdown)
 player.set_editor_property('deathblow_action', deathblow)
+player.set_editor_property('repelled_action', repelled)
+# One-handed: the flick and the recoil run down the sword arm, with a little of the torso.
+player.set_editor_property('reaction_bones', reaction_bones((('spine_03', 0.15), ('upperarm_r', 0.5), ('lowerarm_r', 0.3), ('hand_r', 0.2))))
 
 # ----- The sword boss: the same Manny, 1.2 times the size, its own colour, a two-handed sword.
 factory = unreal.DataAssetFactory()
@@ -421,6 +440,11 @@ sword_boss.set_editor_property('stance_montage', pose_montage('BossStance', boss
 sword_boss.set_editor_property('guard_montage', pose_montage('BossGuardPose', clip(CLIPS + 'Boss/Boss_Stage1_Back'), 0.217, 0.05))
 sword_boss.set_editor_property('posture_break_montage', plain_montage('GuardBreak', stun))
 sword_boss.set_editor_property('max_health', 600.0)
+sword_boss.set_editor_property('repelled_action', repelled)
+# Two-handed: both hands are on the grip, so the arms and the sword turn as one from the upper spine.
+sword_boss.set_editor_property('reaction_bones', reaction_bones((('spine_03', 1.0),)))
+# A blow into the boss's block bounces off (REFERENCE_SPEC, E).
+sword_boss.set_editor_property('guard_bounces_blades', True)
 
 SWORD_SOUNDS = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
 FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'

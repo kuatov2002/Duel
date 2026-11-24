@@ -13,6 +13,7 @@ class UCombatantData;
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnHitResolved, const FHitResolution&);
 DECLARE_MULTICAST_DELEGATE(FOnCombatEvent);
 DECLARE_MULTICAST_DELEGATE_OneParam(FOnActionStarted, const UActionData*);
+DECLARE_MULTICAST_DELEGATE_OneParam(FOnContact, const FDeflectEvent&);
 
 /**
  * Combat state shared by the player and the boss: health, posture, state tags and the
@@ -146,6 +147,13 @@ public:
 	FGameplayTagContainer StateTags;
 
 	FOnHitResolved OnHitResolved;
+	/** A contact this fighter took part in, on either side. All feedback hangs off this. */
+	FOnContact OnContact;
+	/** The guard button went down and the deflect window opened. */
+	FOnCombatEvent OnGuardPressed;
+
+	/** Takes its share of a contact: the hitstop, then the event for everything that shows it. */
+	void ReceiveContact(const FDeflectEvent& Event);
 	/** A press arrived just after an unanswered hit; the resolution now carries how late it was. */
 	FOnHitResolved OnExchangeAmended;
 	FOnCombatEvent OnPostureBroken;
@@ -206,7 +214,7 @@ private:
 	void BreakPosture();
 	void SetGuarding(bool bGuarding);
 	/** Hitstop on this fighter (and Other, if any), plus sound and camera shake. */
-	void PlayFeedback(const FOutcomeFeedback& Feedback, UCombatComponent* Other, const FVector& Location);
+	void SendContact(FDeflectEvent Event, UCombatComponent* Other);
 	double GameTime() const;
 	double RealTime() const;
 
@@ -224,6 +232,11 @@ private:
 	bool bGuardInputDown = false;
 	/** Whether the character is actually guarding right now. */
 	bool bGuardHeld = false;
+	/** The button is up but the guard of a tap has not run out yet. */
+	bool bGuardLingers = false;
+	double LastGuardPressGameTime = -1.e9;
+	/** Game time of the last deflect this fighter made, for the chain multiplier. */
+	double LastDeflectGameTime = -1.e9;
 	/** The guard button went down while the current action was running. */
 	bool bGuardPressedThisAction = false;
 	/** Inside StartAction: windows opening now are the action's first frame, not a point where it "became" cancellable. */

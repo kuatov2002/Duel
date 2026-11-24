@@ -34,7 +34,7 @@ public:
 	static AFeelCapture* Start(UWorld* World, const FString& Name, int32 NumFrames, bool bQuitWhenDone);
 
 	/** The running capture of a world, or null. The HUD stamps its frame number on the picture. */
-	static const AFeelCapture* Get(const UWorld* World);
+	static AFeelCapture* Get(const UWorld* World);
 
 	int32 GetFrame() const { return Frame; }
 	FString DescribeFrame() const;

@@ -102,6 +102,13 @@ private:
 	TWeakObjectPtr<const UAnimMontage> PreviousMontage;
 	float PreviousPosition = 0.f;
 
+	// The piece of the swing being swept right now. A hit carries it along, so the reaction
+	// to a deflect knows where the blade was, how fast it moved and whether more blows follow.
+	FVector SweepFrom[3];
+	FVector SweepTo[3];
+	float SweepSeconds = 1.f;
+	bool bSweepingLastWindow = false;
+
 	/** One swing, one hit per target. */
 	TSet<TWeakObjectPtr<AActor>> HitThisSwing;
 	int32 NumSamplesTraced = 0;

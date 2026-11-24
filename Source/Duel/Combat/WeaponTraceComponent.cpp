@@ -192,6 +192,8 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 				}
 				else
 				{
+					bSweepingLastWindow = &Window == &HitWindows.Last();
+					SweepSeconds = Window.Step / FMath::Max(Anim->Montage_GetPlayRate(Montage), 0.01f);
 					SweepSegment(Window.LastPoints, Points, FrameStartTime + Fraction * FrameSeconds);
 					++NumSamplesTraced;
 				}
@@ -212,6 +214,11 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 
 void UWeaponTraceComponent::SweepSegment(const FVector From[3], const FVector To[3], double HitTime)
 {
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		SweepFrom[Index] = From[Index];
+		SweepTo[Index] = To[Index];
+	}
 	UWorld* World = GetWorld();
 	const FCollisionShape Sphere = FCollisionShape::MakeSphere(Radius);
 	const FCollisionQueryParams Params(SCENE_QUERY_STAT(WeaponTrace), false, GetOwner());
@@ -270,6 +277,10 @@ bool UWeaponTraceComponent::TryHit(const FHitResult& Hit, double HitTime)
 	}
 	Attack.Instigator = GetOwner();
 	Attack.HitTime = HitTime;
+	Attack.BladeBase = SweepTo[0];
+	Attack.BladeTip = SweepTo[2];
+	Attack.TipVelocity = (SweepTo[2] - SweepFrom[2]) / SweepSeconds;
+	Attack.bLastOfSeries = bSweepingLastWindow;
 	// A sweep that starts inside the hurtbox has no impact point; the sphere's own place is close enough.
 	Attack.ContactPoint = Hit.bStartPenetrating ? Hit.TraceStart : Hit.ImpactPoint;
 	TargetCombat->ResolveIncomingHit(Attack);

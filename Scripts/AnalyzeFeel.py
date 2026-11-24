@@ -126,6 +126,29 @@ def hitstops(frames, events):
     return out
 
 
+def guard_response(frames, events):
+    """For each guard press: frames until the sword tip first moves, and the swing that follows:
+    how far the tip gets from where it was at the press, when, and when it has settled."""
+    out = []
+    by_frame = {int(r['frame']): r for r in frames}
+    tip = lambda r: (f(r, 'p_tip_x') - f(r, 'p_x'), f(r, 'p_tip_y') - f(r, 'p_y'), f(r, 'p_tip_z') - f(r, 'p_z'))
+    for e in events:
+        n = int(e['frame'])
+        if e['kind'] != 'guard_press' or n - 1 not in by_frame:
+            continue
+        # The press happened during frame n; the pose of frame n - 1 is the last one before it.
+        start = tip(by_frame[n - 1])
+        was_guarding = int(by_frame[n - 1]['p_guard'])
+        moved = [math.dist(tip(by_frame[k]), start) for k in range(n, n + 30) if k in by_frame]
+        if not moved:
+            continue
+        first = next((i for i, d in enumerate(moved) if d > 0.5), None)
+        peak = max(range(len(moved)), key=lambda i: moved[i])
+        settled = next((i for i in range(peak, len(moved)) if abs(moved[i] - moved[-1]) < 0.1 * max(moved[peak], 0.01)), None)
+        out.append((n, was_guarding, first, moved[peak], peak, settled, moved[-1]))
+    return out
+
+
 def analyze(capture):
     frames = read(os.path.join(capture, 'frames.csv'))
     events = read(os.path.join(capture, 'events.csv'))
@@ -143,9 +166,10 @@ def analyze(capture):
             shot[0], shot[1], ' (%.0f%% at 2.5-3.5 m)' % shot[2] if shot[2] is not None else '', shot[3], shot[4], shot[5]))
     for n, who, outcome, p, b in hitstops(frames, events):
         print('  hit at frame %d on %s, %s: player frozen %d frames, boss %d frames (%.0f / %.0f ms)' % (n, who, outcome, p, b, p * DT * 1000, b * DT * 1000))
-    presses = [e for e in events if e['kind'] == 'guard_press']
-    if presses:
-        print('  guard presses at frames %s' % ', '.join(e['frame'] for e in presses))
+    for n, was_guarding, first, peak, peak_at, settled, rest in guard_response(frames, events):
+        print('  guard press at frame %d (%s): tip first moves %s frame(s) after the press; furthest %.1f cm at %.0f ms; settled at %s; rests %.1f cm from where it was' % (
+            n, 'guard already up: the flick alone' if was_guarding else 'from the stance', first, peak, (peak_at + 1) * DT * 1000,
+            '%.0f ms' % ((settled + 1) * DT * 1000) if settled is not None else 'not within 0.5 s', rest))
 
 
 if __name__ == '__main__':

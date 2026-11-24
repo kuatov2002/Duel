@@ -8,6 +8,8 @@ class UActionData;
 class UCombatComponent;
 class UMotionWarpingComponent;
 class UCombatantData;
+class UContactFeedbackComponent;
+class UDuelReactionComponent;
 class UStaticMeshComponent;
 class UWeaponTraceComponent;
 
@@ -27,6 +29,7 @@ public:
 	UCombatComponent* GetCombat() const { return Combat; }
 	UWeaponTraceComponent* GetWeaponTrace() const { return WeaponTrace; }
 	UStaticMeshComponent* GetWeaponMesh() const { return WeaponMesh; }
+	UDuelReactionComponent* GetReaction() const { return Reaction; }
 
 	virtual void Tick(float DeltaTime) override;
 
@@ -60,6 +63,16 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 
+	/** Flick, recoil and being thrown back, added on top of the animation. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UDuelReactionComponent> Reaction;
+
+	/** Sparks, sound, shake and rumble of every contact this fighter is part of. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<UContactFeedbackComponent> ContactFeedback;
+
 private:
 	void AimAttack(const UActionData* Action);
+	/** Each guard press flicks the sword to the other side (REFERENCE_SPEC, A). */
+	float NextFlickSide = 1.f;
 };
