@@ -80,6 +80,9 @@ struct FAttackData
 
 	/** The last damage window of its action: deflecting it throws the attacker back (REFERENCE_SPEC, C). */
 	bool bLastOfSeries = false;
+
+	/** Where the attacker's montage was at contact. The frame ends later; hitstop shows this moment. Negative = not known. */
+	float MontageTime = -1.f;
 };
 
 USTRUCT(BlueprintType)
@@ -197,6 +200,7 @@ struct FDeflectEvent
 	FVector AttackerBladeBase = FVector::ZeroVector;
 	FVector AttackerBladeTip = FVector::ZeroVector;
 	FVector AttackerTipVelocity = FVector::ZeroVector;
+	float AttackerMontageTime = -1.f;
 	double Time = 0.0;
 
 	bool bLastOfSeries = false;

@@ -26,36 +26,40 @@ void UContactFeedbackComponent::HandleContact(const FDeflectEvent& Event)
 {
 	if (Event.Defender == GetOwner())
 	{
-		Present(Event);
+		float Gap = -1.f;
+		const FVector Location = StageContact(Event, Gap);
+		Present(Event, Location, Gap);
 	}
 	React(Event);
 }
 
-FVector UContactFeedbackComponent::FindSparkPoint(const FDeflectEvent& Event, float& OutGap) const
+FVector UContactFeedbackComponent::StageContact(const FDeflectEvent& Event, float& OutGap) const
 {
 	OutGap = -1.f;
-	const ACharacter* Defender = Cast<ACharacter>(Event.Defender.Get());
-	const UCombatComponent* Combat = Defender ? Defender->FindComponentByClass<UCombatComponent>() : nullptr;
-	const bool bBladeOnBlade = Event.Grade == EHitOutcome::PerfectDeflect || Event.Grade == EHitOutcome::LateDeflect || Event.Grade == EHitOutcome::Guard;
-	if (!Event.Moment.IsNone() || !bBladeOnBlade || !Combat || Event.AttackerBladeTip.IsZero())
+	UDuelReactionComponent* Attacker = Event.Attacker.IsValid() ? Event.Attacker->FindComponentByClass<UDuelReactionComponent>() : nullptr;
+	UDuelReactionComponent* Defender = GetOwner()->FindComponentByClass<UDuelReactionComponent>();
+	if (!Event.Moment.IsNone() || !Attacker)
 	{
 		return Event.ContactPoint;
 	}
-	// Steel on steel: the sparks belong where the two blades are closest, not on the body.
-	const FVector Base = Defender->GetMesh()->GetSocketLocation(Combat->GetData().WeaponBaseSocket);
-	const FVector Tip = Defender->GetMesh()->GetSocketLocation(Combat->GetData().WeaponTipSocket);
-	FVector OnAttacker;
-	FVector OnDefender;
-	FMath::SegmentDistToSegmentSafe(Event.AttackerBladeBase, Event.AttackerBladeTip, Base, Tip, OnAttacker, OnDefender);
-	OutGap = FVector::Dist(OnAttacker, OnDefender);
-	return (OnAttacker + OnDefender) * 0.5f;
+	// The hitstop that follows shows the blow where it landed, not where the frame ended.
+	Attacker->HoldAtMontageTime(Event.AttackerMontageTime);
+
+	const bool bBladeOnBlade = Event.Grade == EHitOutcome::PerfectDeflect || Event.Grade == EHitOutcome::LateDeflect || Event.Grade == EHitOutcome::Guard;
+	FVector Base;
+	FVector Tip;
+	FVector Point = Event.ContactPoint;
+	if (bBladeOnBlade && Defender && Attacker->GetBlade(Base, Tip))
+	{
+		// Steel on steel: the blades are brought together, and the sparks belong where they touch.
+		Defender->MeetBlade(Base, Tip, Point, OutGap);
+	}
+	return Point;
 }
 
-void UContactFeedbackComponent::Present(const FDeflectEvent& Event)
+void UContactFeedbackComponent::Present(const FDeflectEvent& Event, const FVector& Location, float Gap)
 {
 	const FOutcomeFeedback& Feedback = Event.Feedback;
-	float Gap = -1.f;
-	const FVector Location = FindSparkPoint(Event, Gap);
 
 	// All of this runs on world and real time, none of it on the frozen fighters' clocks.
 	AOutcomeFlash::Spawn(GetWorld(), Location, Feedback.FlashColor, Feedback.FlashSize * DuelDebug::FlashScale());

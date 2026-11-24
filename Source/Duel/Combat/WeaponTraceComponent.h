@@ -107,6 +107,7 @@ private:
 	FVector SweepFrom[3];
 	FVector SweepTo[3];
 	float SweepSeconds = 1.f;
+	float SweepMontageTime = -1.f;
 	bool bSweepingLastWindow = false;
 
 	/** One swing, one hit per target. */

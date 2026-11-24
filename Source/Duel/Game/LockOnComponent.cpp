@@ -108,7 +108,7 @@ void ULockOnComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 	const APawn* Pawn = Cast<APawn>(GetOwner());
 	if (AController* Controller = Pawn ? Pawn->GetController() : nullptr)
 	{
-		const FRotator Wanted(Pitch + PitchOffset, To.Rotation().Yaw, 0.f);
+		const FRotator Wanted(Pitch + PitchOffset, To.Rotation().Yaw + YawOffset, 0.f);
 		Controller->SetControlRotation(FMath::RInterpTo(Controller->GetControlRotation(), Wanted, DeltaTime, InterpSpeed));
 	}
 }

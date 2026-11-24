@@ -168,6 +168,19 @@ void AGreyboxBoss::HandleCombatReset()
 	UpdatePose();
 }
 
+void AGreyboxBoss::GetTelegraph(FBossTelegraph& Out) const
+{
+	Out = FBossTelegraph();
+	Out.AttackSerial = AttackSerial;
+	Out.NextStrike = NextStrike;
+	Out.Elapsed = PhaseTime;
+	Out.bRecovering = Phase == EGreyboxPhase::Recovery;
+	if (const FGreyboxAttack* Attack = Phase == EGreyboxPhase::Attacking ? CurrentAttack() : nullptr)
+	{
+		Out.StrikeTimes.Append(Attack->StrikeTimes);
+	}
+}
+
 const FGreyboxAttack* AGreyboxBoss::CurrentAttack() const
 {
 	return Attacks.IsValidIndex(AttackIndex) ? &Attacks[AttackIndex] : nullptr;

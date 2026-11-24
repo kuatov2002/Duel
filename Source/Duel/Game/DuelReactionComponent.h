@@ -47,8 +47,27 @@ public:
 	/** Thrown back: the repelled action from the fighter's data, a hard recoil and a slide backwards. */
 	void PlayRepelled(float Duration);
 
+	/**
+	 * Puts the montage back to the moment of contact and redraws the pose now. A frame is
+	 * 17 ms and a blade crosses half a metre in it: without this the hitstop would show the
+	 * blade wherever the frame happened to end, usually inside the other fighter.
+	 */
+	void HoldAtMontageTime(float MontageTime);
+
+	/** This fighter's blade as drawn right now. False if it has none. */
+	bool GetBlade(FVector& OutBase, FVector& OutTip) const;
+
+	/**
+	 * Steel on steel: turns the sword arm at once so that this fighter's blade lies on the other
+	 * blade, redraws the pose, and lets the arm spring back afterwards. OutPoint is where the
+	 * blades touch, OutGap how far apart they still are there (0 when they meet).
+	 */
+	bool MeetBlade(const FVector& OtherBase, const FVector& OtherTip, FVector& OutPoint, float& OutGap);
+
 	/** The rotation to add right now, as a rotation vector in degrees in the actor's own frame. */
 	FVector GetRotationVector() const { return Flick.Angle + Recoil.Angle; }
+	/** The turn that lays blade on blade, for the meet bone alone; same form. */
+	FVector GetMeetRotation() const { return Meet.Angle; }
 
 	// REFERENCE_SPEC, A: the flick peaks 60-90 ms after the press and is over in 200-300 ms.
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))
@@ -68,6 +87,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (ClampMin = 0.1, ClampMax = 1.5))
 	float DampingRatio = 0.8f;
 
+	/** The turn that lays blade on blade springs back with this time constant, and is never larger than this. */
+	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "s"))
+	float MeetReturnSeconds = 0.07f;
+
+	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "deg"))
+	float MaxMeetDegrees = 110.f;
+
 	/** How far a repelled fighter slides back. */
 	UPROPERTY(EditAnywhere, Category = "Reaction", meta = (Units = "cm"))
 	float RepelDistance = 70.f;
@@ -79,8 +105,11 @@ private:
 	/** Axis (in the actor's frame) that swings the sword tip along a world direction. */
 	FVector AxisToMoveTip(const FVector& WorldDirection) const;
 
+	void RedrawPose() const;
+
 	FAngularSpring Flick;
 	FAngularSpring Recoil;
+	FAngularSpring Meet;
 
 	FVector RepelDirection = FVector::ZeroVector;
 	float RepelSeconds = 0.f;

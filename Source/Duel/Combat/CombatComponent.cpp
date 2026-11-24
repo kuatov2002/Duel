@@ -420,6 +420,7 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 		Event.AttackerBladeBase = Attack.BladeBase;
 		Event.AttackerBladeTip = Attack.BladeTip;
 		Event.AttackerTipVelocity = Attack.TipVelocity;
+		Event.AttackerMontageTime = Attack.MontageTime;
 		Event.bLastOfSeries = Attack.bLastOfSeries;
 		Event.bAutoDeflected = Result.bAutoDeflected;
 		Event.bGuardBouncesBlade = D.bGuardBouncesBlades;

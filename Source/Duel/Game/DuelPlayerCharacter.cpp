@@ -291,8 +291,12 @@ void ADuelPlayerCharacter::Request(EActionInput Input)
 void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 {
 	const FVector2D Axis = Value.Get<FVector2D>();
-	// The stick is read against the camera; combat wants it against the body.
-	const FRotationMatrix CameraYaw(FRotator(0.f, GetControlRotation().Yaw, 0.f));
+	// The stick is read against the camera; combat wants it against the body. Locked on, it is
+	// read against the line to the target instead: the camera stands off to one side of that
+	// line, and "forward" has to mean "towards the target".
+	const AActor* Locked = LockOn->GetTarget();
+	const float StickYaw = Locked ? (Locked->GetActorLocation() - GetActorLocation()).Rotation().Yaw : GetControlRotation().Yaw;
+	const FRotationMatrix CameraYaw(FRotator(0.f, StickYaw, 0.f));
 	const FVector World = CameraYaw.GetUnitAxis(EAxis::X) * Axis.Y + CameraYaw.GetUnitAxis(EAxis::Y) * Axis.X;
 	MoveWorld = World;
 	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(World);

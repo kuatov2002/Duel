@@ -140,7 +140,8 @@ void ADuelFighter::AimAttack(const UActionData* Action)
 		const FTransform World = GetMesh()->ConvertLocalRootMotionToWorld(Montage->ExtractRootMotionFromTrackRange(From, To, FAnimExtractContext()));
 		return static_cast<float>(FVector::DotProduct(World.GetTranslation(), Direction));
 	};
-	const float Wanted = ToTarget.Size2D() - Target->GetSimpleCollisionRadius() - AttackStopDistance - Travel(WarpEnd, HitStart);
+	// A bigger body has a longer reach and stops further away.
+	const float Wanted = ToTarget.Size2D() - Target->GetSimpleCollisionRadius() - AttackStopDistance * GetActorScale3D().X - Travel(WarpEnd, HitStart);
 	const float Closing = FMath::Clamp(Wanted, 0.f, Travel(0.f, WarpEnd) + AttackMaxExtraTravel);
 	MotionWarping->AddOrUpdateWarpTargetFromLocation(AttackWarpTarget, GetActorLocation() + Direction * Closing);
 }

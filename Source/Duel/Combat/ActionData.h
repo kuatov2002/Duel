@@ -60,6 +60,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Heal", meta = (ClampMin = 0, ClampMax = 1))
 	float HealFraction = 0.f;
 
+	/** The damage windows of the montage in seconds since the action started (x opens, y closes), in order. */
+	void GetHitWindows(TArray<FVector2f>& OutWindows) const;
+
 	/** Action an attack press chains into while this action's combo window is open. */
 	UPROPERTY(EditAnywhere, Category = "Attack")
 	TObjectPtr<UActionData> ComboNext;

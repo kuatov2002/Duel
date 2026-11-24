@@ -101,7 +101,7 @@ void AFeelCapture::BeginPlay()
 
 	FrameRows = TEXT("frame,time,p_action,p_guard,p_hitstop,b_action,b_guard,b_hitstop,p_x,p_y,p_z,p_speed,p_yaw,b_x,b_y,b_z,b_yaw,")
 		TEXT("p_footl_x,p_footl_y,p_footl_z,p_footr_x,p_footr_y,p_footr_z,p_tip_x,p_tip_y,p_tip_z,b_tip_x,b_tip_y,b_tip_z,")
-		TEXT("p_posture,b_posture,p_hp,b_hp,p_screen_x,p_screen_y,b_head_y,b_feet_y,both_on_screen\n");
+		TEXT("p_posture,b_posture,p_hp,b_hp,p_screen_x,p_screen_y,b_head_y,b_feet_y,both_on_screen,blade_gap\n");
 	EventRows = TEXT("frame,time,kind,who,detail\n");
 }
 
@@ -216,7 +216,18 @@ void AFeelCapture::Tick(float DeltaTime)
 		bBothOnScreen = bPlayerWhole && bBossWhole;
 	}
 
-	FrameRows += FString::Printf(TEXT("%d,%.4f,%s,%d,%d,%s,%d,%d,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s,%s,%s,%s,%.1f,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%d\n"),
+	// Distance between the two blades as drawn: what "the blades meet" is measured by.
+	float BladeGap = -1.f;
+	if (P && B && PC && BC)
+	{
+		FVector OnPlayer;
+		FVector OnBoss;
+		FMath::SegmentDistToSegmentSafe(Socket(P, PC->GetData().WeaponBaseSocket), Socket(P, PC->GetData().WeaponTipSocket),
+			Socket(B, BC->GetData().WeaponBaseSocket), Socket(B, BC->GetData().WeaponTipSocket), OnPlayer, OnBoss);
+		BladeGap = FVector::Dist(OnPlayer, OnBoss);
+	}
+
+	FrameRows += FString::Printf(TEXT("%d,%.4f,%s,%d,%d,%s,%d,%d,%s,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%s,%s,%s,%s,%.1f,%.1f,%.0f,%.0f,%.3f,%.3f,%.3f,%.3f,%d,%.1f\n"),
 		Recorded, GetWorld()->GetTimeSeconds(),
 		*ActionName(PC), static_cast<int32>(PC && PC->IsGuardHeld()), static_cast<int32>(PC && PC->IsInHitstop()), *ActionName(BC), static_cast<int32>(BC && BC->IsGuardHeld()), static_cast<int32>(BC && BC->IsInHitstop()),
 		*Vec(P ? P->GetActorLocation() : FVector::ZeroVector), P ? P->GetVelocity().Size2D() : 0.f, P ? P->GetActorRotation().Yaw : 0.f,
@@ -224,7 +235,7 @@ void AFeelCapture::Tick(float DeltaTime)
 		*Vec(Socket(P, TEXT("foot_l"))), *Vec(Socket(P, TEXT("foot_r"))),
 		*Vec(Socket(P, PC ? PC->GetData().WeaponTipSocket : NAME_None)), *Vec(Socket(B, BC ? BC->GetData().WeaponTipSocket : NAME_None)),
 		PC ? PC->GetPosture() : 0.f, BC ? BC->GetPosture() : 0.f, PC ? PC->GetHealth() : 0.f, BC ? BC->GetHealth() : 0.f,
-		PlayerOnScreen.X, PlayerOnScreen.Y, BossHead, BossFeet, static_cast<int32>(bBothOnScreen));
+		PlayerOnScreen.X, PlayerOnScreen.Y, BossHead, BossFeet, static_cast<int32>(bBothOnScreen), BladeGap);
 
 	FScreenshotRequest::RequestScreenshot(Directory / FString::Printf(TEXT("frame_%04d.png"), Recorded), true, false);
 

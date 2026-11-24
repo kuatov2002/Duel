@@ -24,6 +24,9 @@ struct FDuelAnimInstanceProxy : public FAnimInstanceProxy
 	TArray<TPair<FName, float>> ReactionBones;
 	/** Rotation vector in degrees, in component space. */
 	FVector ReactionRotation = FVector::ZeroVector;
+	/** The turn that lays blade on blade, and the one bone that takes all of it. */
+	FVector MeetRotation = FVector::ZeroVector;
+	FName MeetBone;
 
 protected:
 	virtual void PreUpdate(UAnimInstance* InAnimInstance, float DeltaSeconds) override;

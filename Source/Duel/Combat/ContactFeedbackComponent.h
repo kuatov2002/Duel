@@ -23,16 +23,14 @@ class DUEL_API UContactFeedbackComponent : public UActorComponent
 {
 	GENERATED_BODY()
 
-public:
-	/** Where the sparks go: between the two blades if both are known, else the reported contact point. OutGap is the distance between the blades there. */
-	FVector FindSparkPoint(const FDeflectEvent& Event, float& OutGap) const;
-
 protected:
 	virtual void BeginPlay() override;
 
 private:
 	void HandleContact(const FDeflectEvent& Event);
-	void Present(const FDeflectEvent& Event);
+	/** Holds the attacker at the moment of contact and lays this fighter's blade on the attacker's. Returns where the sparks go. */
+	FVector StageContact(const FDeflectEvent& Event, float& OutGap) const;
+	void Present(const FDeflectEvent& Event, const FVector& Location, float Gap);
 	void React(const FDeflectEvent& Event);
 
 	/** Which way the next flick of a deflecting boss goes. */

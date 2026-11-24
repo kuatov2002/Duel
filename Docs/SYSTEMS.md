@@ -321,3 +321,11 @@
 **Пружины.** Толчок задаёт скорость так, чтобы пик пришёлся на заданное время с заданным углом. Идут на часах владельца, поэтому hitstop замораживает и их.
 
 **Нажатие блока.** `OnGuardPressed` даёт флик, стороны чередуются.
+
+## 25. Босс с мечом
+
+**Файлы.** `Game/DuelBossCharacter.{h,cpp}`, `Bot/BossTelegraph.h`, действие `BossA1` в `Scripts/Editor/BuildActions.py`, тест `Tests/BossSeriesTests.cpp`.
+
+**Цикл.** Блок и поворот к цели; подход шагом; пауза; атака из `AttackSet`; после конца действия новая пауза. Удар наносит та же трасса меча, что у игрока. `-BossPassive` в командной строке отключает атаки (для захватов ударов игрока), `combat.BossAttackForce <имя>` задаёт атаку.
+
+**Постановка контакта.** См. D38: `UDuelReactionComponent::HoldAtMontageTime`, `MeetBlade`; вызывает `UContactFeedbackComponent::StageContact` у защитника.

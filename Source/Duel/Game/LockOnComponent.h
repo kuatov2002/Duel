@@ -55,6 +55,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Lock On", meta = (Units = "deg"))
 	float Pitch = -11.f;
 
+	/**
+	 * The camera looks this far to the side of the line to the target, so it stands behind the
+	 * player's right shoulder: the target is seen next to the player, not hidden behind the
+	 * player's back, and the blades meet in the open (REFERENCE_SPEC, G: player left of centre).
+	 */
+	UPROPERTY(EditAnywhere, Category = "Lock On", meta = (Units = "deg"))
+	float YawOffset = -20.f;
+
 	/** One metre of distance costs as much as this many degrees off the centre of the screen. */
 	UPROPERTY(EditAnywhere, Category = "Lock On", meta = (ClampMin = 0))
 	float DegreesPerMetre = 2.f;

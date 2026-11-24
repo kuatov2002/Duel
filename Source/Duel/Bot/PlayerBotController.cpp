@@ -4,7 +4,7 @@
 #include "Duel.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
-#include "Greybox/GreyboxBoss.h"
+#include "Bot/BossTelegraph.h"
 #include "EnhancedInputSubsystems.h"
 #include "Engine/LocalPlayer.h"
 #include "EngineUtils.h"
@@ -153,17 +153,22 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 		Combat->OnDied.AddWeakLambda(this, [this]() { ++NumDeaths; });
 		Combat->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumGuardBreaks; });
 	}
-	for (TActorIterator<AGreyboxBoss> It(GetWorld()); It; ++It)
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
 	{
-		It->GetCombat()->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumBossBreaks; });
-		It->GetCombat()->OnLifeLost.AddWeakLambda(this, [this]()
+		UCombatComponent* BossCombat = Cast<IBossTelegraphSource>(*It) ? It->FindComponentByClass<UCombatComponent>() : nullptr;
+		if (!BossCombat)
+		{
+			continue;
+		}
+		BossCombat->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumBossBreaks; });
+		BossCombat->OnLifeLost.AddWeakLambda(this, [this]()
 		{
 			if (FirstPhaseSeconds < 0.0)
 			{
 				FirstPhaseSeconds = GetWorld()->GetTimeSeconds() - FightStartTime;
 			}
 		});
-		It->GetCombat()->OnDied.AddWeakLambda(this, [this]()
+		BossCombat->OnDied.AddWeakLambda(this, [this]()
 		{
 			++NumBossKills;
 			if (FirstKillSeconds < 0.0)
@@ -171,7 +176,7 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 				FirstKillSeconds = GetWorld()->GetTimeSeconds() - FightStartTime;
 			}
 		});
-		It->GetCombat()->OnReset.AddWeakLambda(this, [this]() { FightStartTime = GetWorld()->GetTimeSeconds(); });
+		BossCombat->OnReset.AddWeakLambda(this, [this]() { FightStartTime = GetWorld()->GetTimeSeconds(); });
 	}
 }
 
@@ -207,15 +212,20 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		Super::PlayerTick(DeltaTime);
 		return;
 	}
-	AGreyboxBoss* Boss = nullptr;
-	for (TActorIterator<AGreyboxBoss> It(GetWorld()); It; ++It)
+	// The opponent is whatever telegraphs: the cube and the sword boss are the same to the bot.
+	const AActor* Boss = nullptr;
+	const IBossTelegraphSource* Source = nullptr;
+	for (TActorIterator<AActor> It(GetWorld()); It && !Source; ++It)
 	{
 		Boss = *It;
-		break;
+		Source = Cast<IBossTelegraphSource>(*It);
 	}
+	const UCombatComponent* BossCombat = Source ? Boss->FindComponentByClass<UCombatComponent>() : nullptr;
 
-	if (BotPawn && Boss && Input)
+	if (BotPawn && BossCombat && Input)
 	{
+		FBossTelegraph Telegraph;
+		Source->GetTelegraph(Telegraph);
 		const double Now = GetWorld()->GetTimeSeconds();
 		const FVector ToBoss = Boss->GetActorLocation() - BotPawn->GetActorLocation();
 
@@ -236,7 +246,7 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		{
 		case EBotStyle::Timed:
 			PerceivedTime += DeltaTime * BotPawn->CustomTimeDilation;
-			TickTimed(*Boss, PerceivedTime);
+			TickTimed(Telegraph, PerceivedTime);
 			break;
 		case EBotStyle::Spammer:
 			// Down for the first half of every interval, up for the second.
@@ -257,8 +267,8 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 
 		// Its turn: the boss is recovering or open. One tap per interval; the game's own buffer
 		// and combo window turn the taps into a combo, and a tap next to an open boss into a deathblow.
-		const bool bBossOpen = Boss->GetCombat()->IsPostureBroken() || Boss->GetPhase() == EGreyboxPhase::Recovery;
-		if (Profile.bAttacks && bBossOpen && !Boss->GetCombat()->IsDead() && ToBoss.Size2D() < AttackDistance
+		const bool bBossOpen = BossCombat->IsPostureBroken() || Telegraph.bRecovering;
+		if (Profile.bAttacks && bBossOpen && !BossCombat->IsDead() && ToBoss.Size2D() < AttackDistance
 			&& FMath::Fmod(Now, static_cast<double>(AttackTapInterval)) < AttackTapInterval * 0.3)
 		{
 			Inject(Input->AttackAction, FVector2D(1.f, 0.f));
@@ -275,26 +285,25 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 	Super::PlayerTick(DeltaTime);
 }
 
-void APlayerBotController::TickTimed(const AGreyboxBoss& Boss, double Now)
+void APlayerBotController::TickTimed(const FBossTelegraph& Boss, double Now)
 {
-	const FGreyboxAttack* Attack = Boss.GetCurrentAttack();
-	const int32 Strike = Boss.GetNextStrikeIndex();
-	if (!Attack)
+	const int32 Strike = Boss.NextStrike;
+	if (Boss.StrikeTimes.Num() == 0)
 	{
 		// The attack ended or was interrupted: nothing left to answer.
 		PlannedPressTime = TNumericLimits<double>::Max();
 	}
-	else if (Attack->StrikeTimes.IsValidIndex(Strike) && (PlannedAttackSerial != Boss.GetAttackSerial() || PlannedStrikeIndex != Strike))
+	else if (Boss.StrikeTimes.IsValidIndex(Strike) && (PlannedAttackSerial != Boss.AttackSerial || PlannedStrikeIndex != Strike))
 	{
-		PlannedAttackSerial = Boss.GetAttackSerial();
+		PlannedAttackSerial = Boss.AttackSerial;
 		PlannedStrikeIndex = Strike;
 
 		// The cue is what the bot can see: the wind-up starting, or the previous strike of a series.
-		const float CueOffset = Strike == 0 ? 0.f : Attack->StrikeTimes[Strike - 1];
-		const double CueTime = Now - Boss.GetAttackElapsed() + CueOffset;
+		const float CueOffset = Strike == 0 ? 0.f : Boss.StrikeTimes[Strike - 1];
+		const double CueTime = Now - Boss.Elapsed + CueOffset;
 		// How long this attack takes from its cue is knowledge a practised player has; the bot
 		// counts that interval from the cue, and counts longer intervals less precisely.
-		const float Interval = Attack->StrikeTimes[Strike] - CueOffset;
+		const float Interval = Boss.StrikeTimes[Strike] - CueOffset;
 		const float Error = Gaussian() * Profile.MotorNoise + Gaussian() * Profile.IntervalNoise * Interval;
 		PlannedPressTime = FMath::Max(CueTime + Interval - Profile.AimLead + Error, CueTime + Profile.ReactionTime);
 	}

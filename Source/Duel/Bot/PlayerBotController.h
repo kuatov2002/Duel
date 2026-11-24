@@ -5,7 +5,7 @@
 #include "Combat/CombatTypes.h"
 #include "PlayerBotController.generated.h"
 
-class AGreyboxBoss;
+struct FBossTelegraph;
 class UDuelInputConfig;
 class UInputAction;
 
@@ -63,7 +63,7 @@ protected:
 
 private:
 	void Inject(const UInputAction* Action, const FVector2D& Value);
-	void TickTimed(const AGreyboxBoss& Boss, double Now);
+	void TickTimed(const FBossTelegraph& Telegraph, double Now);
 	void TickScript(double Now);
 	float Gaussian();
 	void HandleHitResolved(const FHitResolution& Resolution);

@@ -59,6 +59,13 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TArray<FReactionBone> ReactionBones;
 
+	/**
+	 * The bone that turns to lay this fighter's blade on the blade it stops (the shoulder of a
+	 * one-handed grip, the upper spine of a two-handed one). Must be one of ReactionBones.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	FName BladeMeetBone;
+
 	/** Played when this fighter is thrown back: its last blow was deflected. */
 	UPROPERTY(EditAnywhere, Category = "Reactions")
 	TObjectPtr<UActionData> RepelledAction;

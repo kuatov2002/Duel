@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Bot/BossTelegraph.h"
 #include "Combat/CombatTypes.h"
 #include "GreyboxBoss.generated.h"
 
@@ -58,7 +59,7 @@ struct FGreyboxAttack
  * FAttackData -> ResolveIncomingHit path, so the deflect core is tuned on final code.
  */
 UCLASS()
-class DUEL_API AGreyboxBoss : public AActor
+class DUEL_API AGreyboxBoss : public AActor, public IBossTelegraphSource
 {
 	GENERATED_BODY()
 
@@ -66,6 +67,7 @@ public:
 	AGreyboxBoss();
 
 	virtual void Tick(float DeltaTime) override;
+	virtual void GetTelegraph(FBossTelegraph& Out) const override;
 
 	UCombatComponent* GetCombat() const { return Combat; }
 	/** How far the visual cube is knocked off its place right now, in cm. */

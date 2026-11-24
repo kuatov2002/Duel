@@ -54,6 +54,8 @@ void UWeaponTraceComponent::BeginAction(const UAnimMontage* Montage)
 			HitWindows.Add({ Event.GetTriggerTime(), Length / NumSteps, NumSteps, 0, {} });
 		}
 	}
+	// In the order the blows come: the last one is the last blow of the series.
+	HitWindows.Sort([](const FHitWindow& A, const FHitWindow& B) { return A.Start < B.Start; });
 }
 
 bool UWeaponTraceComponent::EvaluateSocket(const UAnimSequence& Sequence, const FAnimExtractContext& Context, FName SocketOrBone, FVector& OutPoint) const
@@ -194,8 +196,16 @@ void UWeaponTraceComponent::TickComponent(float DeltaTime, ELevelTick TickType, 
 				{
 					bSweepingLastWindow = &Window == &HitWindows.Last();
 					SweepSeconds = Window.Step / FMath::Max(Anim->Montage_GetPlayRate(Montage), 0.01f);
+					SweepMontageTime = SampleTime;
 					SweepSegment(Window.LastPoints, Points, FrameStartTime + Fraction * FrameSeconds);
 					++NumSamplesTraced;
+					if (WindowMontage.Get() != Montage)
+					{
+						// The hit threw this fighter into another action (its blow was deflected and
+						// it is thrown back): the windows being walked here are gone.
+						bHasPrevious = false;
+						return;
+					}
 				}
 				for (int32 Index = 0; Index < 3; ++Index)
 				{
@@ -281,6 +291,7 @@ bool UWeaponTraceComponent::TryHit(const FHitResult& Hit, double HitTime)
 	Attack.BladeTip = SweepTo[2];
 	Attack.TipVelocity = (SweepTo[2] - SweepFrom[2]) / SweepSeconds;
 	Attack.bLastOfSeries = bSweepingLastWindow;
+	Attack.MontageTime = SweepMontageTime;
 	// A sweep that starts inside the hurtbox has no impact point; the sphere's own place is close enough.
 	Attack.ContactPoint = Hit.bStartPenetrating ? Hit.TraceStart : Hit.ImpactPoint;
 	TargetCombat->ResolveIncomingHit(Attack);

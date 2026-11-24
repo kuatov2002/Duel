@@ -406,6 +406,7 @@ player.set_editor_property('deathblow_action', deathblow)
 player.set_editor_property('repelled_action', repelled)
 # One-handed: the flick and the recoil run down the sword arm, with a little of the torso.
 player.set_editor_property('reaction_bones', reaction_bones((('spine_03', 0.15), ('upperarm_r', 0.5), ('lowerarm_r', 0.3), ('hand_r', 0.2))))
+player.set_editor_property('blade_meet_bone', 'upperarm_r')
 
 # ----- The sword boss: the same Manny, 1.2 times the size, its own colour, a two-handed sword.
 factory = unreal.DataAssetFactory()
@@ -443,8 +444,57 @@ sword_boss.set_editor_property('max_health', 600.0)
 sword_boss.set_editor_property('repelled_action', repelled)
 # Two-handed: both hands are on the grip, so the arms and the sword turn as one from the upper spine.
 sword_boss.set_editor_property('reaction_bones', reaction_bones((('spine_03', 1.0),)))
+sword_boss.set_editor_property('blade_meet_bone', 'spine_03')
 # A blow into the boss's block bounces off (REFERENCE_SPEC, E).
 sword_boss.set_editor_property('guard_bounces_blades', True)
+
+# ----- A1, the boss's two-blow series (REFERENCE_SPEC, F). Two GDH clips in one montage: the
+# rising slash of Stage1, then the first cut of Stage2, which starts from the pose Stage1 ends
+# in. The clip times below were read off the sword tip (Scripts: tip ahead of the body = the
+# blade is crossing the front). The rest of Stage2 is the overhead smash, kept for A2.
+BOSS_WINDUP_RATE = 1.15   # the wind-up is never cut; 0.77 s to contact as authored, 0.69 s at this rate
+S1_LENGTH = boss_stage.get_play_length()
+S1_SWING = 0.63           # Stage1: the slash starts
+S1_HIT = (0.70, 0.785)    # Stage1: blade in front of the body
+S2_HIT = (0.20, 0.285)    # Stage2: blade in front of the body
+S2_CUT_END = 0.40         # Stage2: the cut has run out, sword low at the side
+# The recovery: the last 2 frames of the cut's follow-through stretched over RECOVERY seconds.
+# The boss stands open with the sword down, which is the player's turn (REFERENCE_SPEC, E).
+S2_HOLD_TO = 0.43
+BOSS_RECOVERY = 0.45
+BOSS_LOCK = 0.15          # CombatDesign 9.3: tracking drops this long before the active frames
+boss_stage2 = clip(CLIPS + 'Boss/Boss_Stage2')
+a1_windup = S1_SWING / BOSS_WINDUP_RATE
+a1_s1_end = a1_windup + S1_LENGTH - S1_SWING
+a1_hit1 = (a1_windup + S1_HIT[0] - S1_SWING, a1_windup + S1_HIT[1] - S1_SWING)
+a1_hit2 = (a1_s1_end + S2_HIT[0], a1_s1_end + S2_HIT[1])
+a1_cut_end = a1_s1_end + S2_CUT_END
+a1_total = a1_cut_end + BOSS_RECOVERY
+a1_timing = Timing(a1_total, 0.0, a1_total)
+a1_windows = [
+    (unreal.ANS_HitWindow, a1_hit1[0], a1_hit1[1], None),
+    (unreal.ANS_HitWindow, a1_hit2[0], a1_hit2[1], None),
+    # The player's light hits never interrupt the series (section 4); the recovery is open.
+    (unreal.ANS_SuperArmor, 0.0, a1_hit2[1], None),
+    # CombatDesign 9.3: 540 in the wind-up, 60 just before a blow and between blows, 0 on
+    # active frames, 90 in the recovery.
+    (unreal.ANS_Tracking, 0.0, a1_hit1[0] - BOSS_LOCK, 540.0),
+    (unreal.ANS_Tracking, a1_hit1[0] - BOSS_LOCK, a1_hit1[0], 60.0),
+    (unreal.ANS_Tracking, a1_hit1[1], a1_hit2[0], 60.0),
+    (unreal.ANS_Tracking, a1_hit2[1], END, 90.0),
+]
+a1_pieces = [
+    (boss_stage, [(0.0, 0.0), (a1_windup, S1_SWING), (a1_s1_end, S1_LENGTH)]),
+    (boss_stage2, [(a1_s1_end, 0.0), (a1_cut_end, S2_CUT_END), (a1_total, S2_HOLD_TO)]),
+]
+a1_montage = make_montage('BossA1', boss_stage, a1_timing, a1_windows, a1_pieces, blend_out=0.3)
+add_warp_window(a1_montage, 0.0, a1_hit1[0] - BOSS_LOCK)
+boss_a1 = make_action('BossA1', a1_montage, a1_timing, 'State.Attacking', 15.0)
+eal.save_asset(boss_a1.get_path_name())
+report.append('BossA1: blows at %.3f..%.3f and %.3f..%.3f s (windows %.0f ms apart), open from %.3f s, action %.3f s' % (a1_hit1 + a1_hit2 + ((a1_hit2[0] - a1_hit1[1]) * 1000.0, a1_hit2[1], a1_total)))
+sword_boss.set_editor_property('attack_set', [boss_a1])
+# Turn taking (REFERENCE_SPEC, E): two of the player's blows land, the third is deflected.
+sword_boss.set_editor_property('auto_deflect_after_hits', 2)
 
 SWORD_SOUNDS = '/Game/RealisticSwordSoundEffects/Cues/Sword_Attack/'
 FX = '/Game/ParagonGreystone/FX/Particles/Greystone/Abilities/Primary/FX/'
