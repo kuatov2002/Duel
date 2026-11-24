@@ -40,7 +40,7 @@ public:
 	FString DescribeFrame() const;
 
 	/** Adds a line to the event list at the current frame. Feedback code reports what it spawned here. */
-	void AddEvent(const TCHAR* Kind, const FString& Detail);
+	void AddEvent(const TCHAR* Kind, const FString& Detail, bool bFromDrawing = false);
 
 	virtual void Tick(float DeltaTime) override;
 

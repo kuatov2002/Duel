@@ -7,7 +7,7 @@
 namespace
 {
 	TAutoConsoleVariable<int32> CVarShowHitboxes(TEXT("combat.ShowHitboxes"), 0, TEXT("Draw weapon traces and hurtboxes."), ECVF_Cheat);
-	TAutoConsoleVariable<int32> CVarShowWindows(TEXT("combat.ShowWindows"), 1, TEXT("Draw vitals, the deflect window and the timeline of recent exchanges."), ECVF_Cheat);
+	TAutoConsoleVariable<int32> CVarShowWindows(TEXT("combat.ShowWindows"), 0, TEXT("Draw vitals, the deflect window and the timeline of recent exchanges."), ECVF_Cheat);
 	TAutoConsoleVariable<int32> CVarGodMode(TEXT("combat.GodMode"), 0, TEXT("The player takes no health damage. Hits still resolve."), ECVF_Cheat);
 	TAutoConsoleVariable<FString> CVarBossAttackForce(TEXT("combat.BossAttackForce"), TEXT(""), TEXT("Attack id the boss must pick. Empty = normal selection."), ECVF_Cheat);
 	TAutoConsoleVariable<float> CVarHitstopScale(TEXT("combat.HitstopScale"), 1.f, TEXT("Multiplier on every hitstop duration."), ECVF_Default);

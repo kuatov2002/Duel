@@ -1,15 +1,15 @@
 #pragma once
 
 #include "CoreMinimal.h"
-#include "GameFramework/HUD.h"
+#include "Game/DuelHUD.h"
 #include "DuelDebugHUD.generated.h"
 
 /**
- * Debug overlay behind combat.ShowWindows: vitals as numbers and the timeline of recent
- * exchanges (press time against contact time, in ms). Not the game HUD.
+ * The game HUD plus the debug overlay behind combat.ShowWindows: vitals as numbers and the
+ * timeline of recent exchanges (press time against contact time, in ms).
  */
 UCLASS()
-class DUEL_API ADuelDebugHUD : public AHUD
+class DUEL_API ADuelDebugHUD : public ADuelHUD
 {
 	GENERATED_BODY()
 

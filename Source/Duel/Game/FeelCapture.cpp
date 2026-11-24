@@ -123,9 +123,10 @@ void AFeelCapture::Watch(ADuelFighter* Fighter)
 	});
 }
 
-void AFeelCapture::AddEvent(const TCHAR* Kind, const FString& Detail)
+void AFeelCapture::AddEvent(const TCHAR* Kind, const FString& Detail, bool bFromDrawing)
 {
-	EventRows += FString::Printf(TEXT("%d,%.4f,%s,-,%s\n"), Frame + 1 - WarmupFrames, GetWorld()->GetTimeSeconds(), Kind, *Detail);
+	// Game code runs before this actor counts the frame, drawing code after.
+	EventRows += FString::Printf(TEXT("%d,%.4f,%s,-,%s\n"), Frame + (bFromDrawing ? 0 : 1) - WarmupFrames, GetWorld()->GetTimeSeconds(), Kind, *Detail);
 }
 
 FString AFeelCapture::DescribeFrame() const
