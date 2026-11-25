@@ -180,6 +180,41 @@ def add_warp_window(montage, end):
     eal.save_asset(montage.get_path_name(), False)
 
 
+# ----- Sounds (Docs/SOUND_LIST.md). Packs: Free Realistic Sword Sound Effects, Free Game Sound Effects
+# Starter Pack, Free Game Sound Effects Sampler; none of the animation packs carries sound.
+SND = {
+    'swing_light': '/Game/FreeGameSoundsVol1/SFX/Sword_Swing_Fast_Light/Sword_Swing_Fast_Light_01',
+    'swing_medium': '/Game/FreeGameSoundsVol1/SFX/Sword_Swing_Medium/Sword_Swing_Medium_01',
+    'swing_heavy': '/Game/FreeGameSoundsVol1/SFX/Sword_Swing_Heavy/Sword_Swing_Heavy_01',
+    'swing_overhead': '/Game/FreeGameSoundsVol1/SFX/Sword_Swing_Overhead/Sword_Swing_Overhead_01',
+    'step': ['/Game/FreeGameSoundsVol1/SFX/Footsteps_Dry_Leaves/Footsteps_Dry_Leaves_0%d' % i for i in (1, 2, 3)],
+}
+
+
+def sound(path):
+    found = unreal.EditorAssetLibrary.find_asset_data(path)
+    if found.is_valid():
+        return found.get_asset()
+    for data in unreal.AssetRegistryHelpers.get_asset_registry().get_assets_by_path(path.rsplit('/', 1)[0], False):
+        if str(data.asset_name).lower() == path.rsplit('/', 1)[1].lower():
+            return data.get_asset()
+    report.append('sound missing: %s' % path)
+    return None
+
+
+def add_sound(anim, time, snd, volume=1.0, track='Sound'):
+    """A sound fired by the animation itself, so it lands on the frame of the motion at any frame rate."""
+    if snd is None:
+        return
+    if track not in [str(t) for t in al.get_animation_notify_track_names(anim)]:
+        al.add_animation_notify_track(anim, track)
+    notify = al.add_animation_notify_event(anim, track, max(0.0, time), unreal.AnimNotify_PlaySound)
+    notify.set_editor_property('sound', snd)
+    notify.set_editor_property('volume_multiplier', volume)
+    notify.set_editor_property('follow', True)
+    notify.set_editor_property('attach_name', 'hand_r')
+
+
 def plain_montage(name, seq, rate=1.0, blend_in=0.08, blend_out=0.15, end=None):
     end = seq.get_play_length() if end is None else end
     return make_montage(name, [(seq, [(0.0, 0.0), (end / rate, end)])], [], blend_in, blend_out)
@@ -244,6 +279,8 @@ def player_attack(name, seq, cut=None, damage=20.0):
         windows.append((unreal.ANS_ComboWindow, max(hit_to + 0.02, cut - 0.03), cut + 0.15, None))
     montage = make_montage(name, [straight(seq)], windows, blend_in=0.08, blend_out=0.2)
     add_warp_window(montage, hit_from - PLAYER_LOCK)
+    add_sound(montage, contact - 0.1, sound(SND['swing_light'] if damage < 25 else SND['swing_medium']), 0.8)
+    eal.save_asset(montage.get_path_name(), False)
     report.append('%s: %s, blow at %.3f s, combo cut %s, %.2f s' % (name, seq.get_name(), contact, '%.3f' % cut if cut is not None else '-', total))
     return make_action(name, montage, 'State.Attacking', damage)
 
@@ -298,6 +335,7 @@ repelled = make_action('Repelled', make_montage('Repelled', [straight(clip(P + '
 parry = clip(P + 'Parry_Counter_Attack')
 parry_blows = blows(parry, 'SwordTip', after=0.25)
 counter_hit = parry_blows[0]
+counter_montage = None
 counter = make_action('Counter', make_montage('Counter', [straight(parry)], [
     (unreal.ANS_IFrames, 0.0, counter_hit - 0.1, None),
     (unreal.ANS_HitWindow, counter_hit - ACTIVE / 2, counter_hit + ACTIVE / 2, None),
@@ -397,6 +435,10 @@ def boss_series(name, parts, damage=20.0, windup_rate=1.0, **hit):
             windows.append((unreal.ANS_Tracking, c + ACTIVE / 2, contacts[i + 1] - ACTIVE / 2 - 0.05, 60.0))
     montage = make_montage(name, pieces, windows, blend_in=0.15, blend_out=0.3)
     add_warp_window(montage, contacts[0] - BOSS_LOCK)
+    heavy = hit.get('heavy', False) or damage >= 25
+    for c in contacts:
+        add_sound(montage, c - 0.15, sound(SND['swing_heavy'] if heavy else SND['swing_overhead']), 1.0)
+    eal.save_asset(montage.get_path_name(), False)
     action = make_action(name, montage, 'State.Attacking', damage, **hit)
     report.append('%s: %s, blows at %s s, %.2f s' % (name, '+'.join(parts), ', '.join('%.3f' % c for c in contacts), at))
     return action
@@ -514,6 +556,101 @@ for key, value in (
         ('posture_break_duration', boss_break.get_play_length() + 0.3)):
     boss.set_editor_property(key, value)
 eal.save_asset(boss.get_path_name(), False)
+
+# ----- Footsteps: on every locomotion clip of both packs, where a foot comes down and stops.
+def plants(seq):
+    found = []
+    n = int(seq.get_play_length() * 60)
+    for foot in ('foot_l', 'foot_r'):
+        hs = [ape.get_bone_pose(ape.get_anim_pose_at_time(seq, i / 60.0, OPT), foot, WORLD).translation.z for i in range(n + 1)]
+        low = min(hs)
+        for i in range(1, n):
+            # The ankle comes down to within 2.5 cm of its lowest: the heel strikes.
+            if hs[i] <= low + 2.5 < hs[i - 1]:
+                found.append(i / 60.0)
+    return sorted(found)
+
+
+def locomotion_clips(anim_set):
+    clips = set()
+    for key in ('run_loop', 'run_start', 'run_stop', 'jump_land'):
+        seq = anim_set.get_editor_property(key)
+        if isinstance(seq, unreal.AnimSequence):
+            clips.add(seq)
+    for key in ('strafe_starts', 'strafe_stops', 'guard_move_starts', 'guard_move_stops'):
+        for seq in anim_set.get_editor_property(key).get_editor_property('clips'):
+            clips.add(seq)
+    for key in ('strafe_loop', 'guard_move_loop'):
+        space = anim_set.get_editor_property(key)
+        if space:
+            for sample in space.get_editor_property('sample_data'):
+                clips.add(sample.get_editor_property('animation'))
+    return clips
+
+
+steps_sounds = [sound(x) for x in SND['step']]
+step_count = 0
+for anim_set, volume in ((player_set, 0.35), (boss_set, 0.55)):
+    for seq in locomotion_clips(anim_set):
+        if 'Steps' in [str(t) for t in al.get_animation_notify_track_names(seq)]:
+            al.remove_animation_notify_track(seq, 'Steps')
+        for k, t in enumerate(plants(seq)):
+            add_sound(seq, t, steps_sounds[k % len(steps_sounds)], volume, track='Steps')
+            step_count += 1
+        eal.save_asset(seq.get_path_name(), False)
+report.append('footsteps placed: %d' % step_count)
+
+# ----- Outcome sounds, the perilous signal, the heal (Docs/SOUND_LIST.md).
+RS = '/Game/RealisticSwordSoundEffects/Cues/'
+FS = '/Game/FreeSampler/Audio/'
+FV = '/Game/FreeGameSoundsVol1/SFX/'
+OUTCOME = unreal.HitOutcome
+OUTCOME_SOUNDS = {
+    OUTCOME.PERFECT_DEFLECT: RS + 'Sword_Attack/Sword_Attack_1_Cue',
+    OUTCOME.LATE_DEFLECT: RS + 'Sword_Attack/Sword_Attack_Short_1_Cue',
+    OUTCOME.GUARD: FS + 'sword-clash',
+    OUTCOME.HIT: FS + 'mace-impact',
+}
+glow_path = '/Game/Duel/Materials/M_PerilousGlow'
+if not eal.does_asset_exist(glow_path):
+    mel = unreal.MaterialEditingLibrary
+    glow = tools.create_asset('M_PerilousGlow', '/Game/Duel/Materials', unreal.Material, unreal.MaterialFactoryNew())
+    glow.set_editor_property('blend_mode', unreal.BlendMode.BLEND_ADDITIVE)
+    glow.set_editor_property('shading_model', unreal.MaterialShadingModel.MSM_UNLIT)
+    colour = mel.create_material_expression(glow, unreal.MaterialExpressionConstant3Vector, -400, 0)
+    colour.set_editor_property('constant', unreal.LinearColor(8.0, 0.25, 0.1, 1.0))
+    fresnel = mel.create_material_expression(glow, unreal.MaterialExpressionFresnel, -400, 200)
+    mul = mel.create_material_expression(glow, unreal.MaterialExpressionMultiply, -150, 100)
+    add = mel.create_material_expression(glow, unreal.MaterialExpressionAdd, -300, 300)
+    base = mel.create_material_expression(glow, unreal.MaterialExpressionConstant, -450, 400)
+    base.set_editor_property('r', 0.35)
+    mel.connect_material_expressions(fresnel, '', add, 'A')
+    mel.connect_material_expressions(base, '', add, 'B')
+    mel.connect_material_expressions(colour, '', mul, 'A')
+    mel.connect_material_expressions(add, '', mul, 'B')
+    mel.connect_material_property(mul, '', unreal.MaterialProperty.MP_EMISSIVE_COLOR)
+    mel.recompile_material(glow)
+    eal.save_asset(glow_path, False)
+for data in (player, boss):
+    feedback = data.get_editor_property('feedback')
+    for outcome, path in OUTCOME_SOUNDS.items():
+        if outcome in feedback:
+            entry = feedback[outcome]
+            entry.set_editor_property('sound', sound(path))
+            feedback[outcome] = entry
+    data.set_editor_property('feedback', feedback)
+    broken = data.get_editor_property('posture_break_feedback')
+    broken.set_editor_property('sound', sound(FV + 'Forge_Hammer_On_Anvil_Heavy/Forge_Hammer_On_Anvil_Heavy_01'))
+    data.set_editor_property('posture_break_feedback', broken)
+    finish = data.get_editor_property('deathblow_feedback')
+    finish.set_editor_property('sound', sound(FV + 'Gore_Bone_Crack/Gore_Bone_Crack_01'))
+    data.set_editor_property('deathblow_feedback', finish)
+boss.set_editor_property('perilous_sound', sound(FS + 'church-bell-toll'))
+boss.set_editor_property('perilous_overlay', eal.load_asset(glow_path))
+player.set_editor_property('heal_sound', sound(FS + 'powerup-activate'))
+player.set_editor_property('heal_effect', eal.load_asset('/Game/Sparks_Embers/Niagara/NS_Embers01'))
+for data in (player, boss):
+    eal.save_asset(data.get_path_name(), False)
 
 # The base layer takes root motion from everything (DECISIONS, D46): a clip that stands still has to
 # say so, or the capsule keeps whatever speed it had (a landing would slide).

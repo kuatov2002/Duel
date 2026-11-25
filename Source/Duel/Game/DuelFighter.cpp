@@ -32,9 +32,17 @@ ADuelFighter::ADuelFighter()
 {
 	PrimaryActorTick.bCanEverTick = true;
 
-	GetCapsuleComponent()->InitCapsuleSize(42.f, 96.f);
-	// The capsule is the hurtbox (section 5).
-	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
+	// Two capsules (DECISIONS, D51). The root one keeps bodies apart: the packs' stances are wide and
+	// a body inside the other's reads as a bug. The hurtbox (section 5) is the body's real width,
+	// and only blades see it.
+	GetCapsuleComponent()->InitCapsuleSize(PushRadius, 96.f);
+	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Weapon, ECR_Ignore);
+	Hurtbox = CreateDefaultSubobject<UCapsuleComponent>(TEXT("Hurtbox"));
+	Hurtbox->SetupAttachment(GetCapsuleComponent());
+	Hurtbox->InitCapsuleSize(42.f, 96.f);
+	Hurtbox->SetCollisionEnabled(ECollisionEnabled::QueryOnly);
+	Hurtbox->SetCollisionResponseToAllChannels(ECR_Ignore);
+	Hurtbox->SetCollisionResponseToChannel(ECC_Weapon, ECR_Block);
 
 	// Standard mannequin placement inside the capsule.
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -96.f), FRotator(0.f, -90.f, 0.f));

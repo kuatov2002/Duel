@@ -57,6 +57,12 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UWeaponTraceComponent> WeaponTrace;
 
+	/** What blades hit: the body's own width. The root capsule is wider and only keeps bodies apart. */
+	UPROPERTY(VisibleAnywhere, Category = "Components")
+	TObjectPtr<class UCapsuleComponent> Hurtbox;
+
+	static constexpr float PushRadius = 60.f;
+
 	/** The sword. Visual only: hits come from the trace along the blade sockets. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UStaticMeshComponent> WeaponMesh;
