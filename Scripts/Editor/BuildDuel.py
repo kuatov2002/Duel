@@ -498,14 +498,14 @@ SERIES = globals().get('SERIES', {
     'BossWhirlwind': (['Whirlwind_Start:-', 'Whirlwind_Loop:-', 'Whirlwind_Loop:-', 'Whirlwind_PowerEnd1'], 25.0, 1.0, {'heavy': True}),
 })
 boss_actions = {name: boss_series(name, parts, damage, rate, **hit) for name, (parts, damage, rate, hit) in SERIES.items()}
-PHASE2_RATE = 1.15
+PHASE2_RATE = 1.10
 phase2 = {}
 for name in ('BossHeavy', 'BossOverhead', 'BossCombo1', 'BossCombo3', 'BossCombo4', 'BossSweep', 'BossThrust', 'BossCloser'):
     source = boss_actions[name]
     hit = source.get_editor_property('hit')
     # Heavy and perilous blows keep a wind-up of 700 ms at least (the task, section 3): they speed up less.
     heavy = hit.get_editor_property('heavy') or hit.get_editor_property('perilous_type') != unreal.PerilousType.NONE
-    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), 1.10 if heavy else PHASE2_RATE,
+    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), 1.05 if heavy else PHASE2_RATE,
                                heavy=hit.get_editor_property('heavy'), can_guard=hit.get_editor_property('can_guard'),
                                can_deflect=hit.get_editor_property('can_deflect'), perilous_type=hit.get_editor_property('perilous_type'))
 
