@@ -3,6 +3,7 @@
 #include "Combat/CombatComponent.h"
 #include "Game/DuelBossCharacter.h"
 #include "Kismet/GameplayStatics.h"
+#include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Combat/CombatantData.h"
 #include "Combat/WeaponTraceComponent.h"
@@ -350,7 +351,12 @@ void ADuelPlayerCharacter::HandleActionStarted(const UActionData* Action)
 		}
 		if (D.HealEffect)
 		{
-			UNiagaraFunctionLibrary::SpawnSystemAttached(D.HealEffect, GetMesh(), TEXT("spine_03"), FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true);
+			// The pack's embers loop: they burn for the length of the heal and die out.
+			if (UNiagaraComponent* Effect = UNiagaraFunctionLibrary::SpawnSystemAttached(D.HealEffect, GetMesh(), TEXT("spine_03"), FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true))
+			{
+				FTimerHandle Handle;
+				GetWorldTimerManager().SetTimer(Handle, FTimerDelegate::CreateWeakLambda(Effect, [Effect]() { Effect->Deactivate(); }), 0.9f, false);
+			}
 		}
 	}
 }

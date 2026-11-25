@@ -397,7 +397,9 @@ for key, value in (
         ('death_montage', player_death), ('life_lost_montage', None), ('hit_react_montage', None),
         ('flinch_action', flinches[0]), ('knockdown_action', knockdown), ('repelled_action', repelled),
         ('deathblow_action', deathblow), ('counter_action', counter), ('knockdown_damage', 30.0),
-        ('posture_break_duration', player_break.get_play_length())):
+        ('posture_break_duration', player_break.get_play_length()),
+        # TUNING_LOG, T9: a guard held through everything must break (Turtle lived 10 minutes on 12 per blow).
+        ('posture_on_guard', 18.0), ('posture_on_guard_heavy', 32.0), ('guard_regen_multiplier', 1.0)):
     player.set_editor_property(key, value)
 eal.save_asset(player.get_path_name(), False)
 
@@ -446,11 +448,11 @@ def boss_series(name, parts, damage=20.0, windup_rate=1.0, **hit):
 
 SERIES = globals().get('SERIES', {
     # name: (pack pieces, damage, wind-up rate, hit settings)
-    'BossHeavy': (['Attack01'], 25.0, 1.0, {}),
-    'BossOverhead': (['Attack03'], 25.0, 1.0, {'heavy': True}),
-    'BossCombo1': (['Combo_Attack01', 'Combo_Attack02', 'Combo_Attack03'], 18.0, 1.0, {}),
-    'BossCombo3': (['Combo_Attack04', 'Combo_Attack06'], 18.0, 1.0, {}),
-    'BossCombo4': (['Combo_Attack04', 'Combo_Attack05'], 20.0, 1.0, {}),
+    'BossHeavy': (['Attack01'], 30.0, 1.0, {}),
+    'BossOverhead': (['Attack03'], 32.0, 1.0, {'heavy': True}),
+    'BossCombo1': (['Combo_Attack01', 'Combo_Attack02', 'Combo_Attack03'], 22.0, 1.0, {}),
+    'BossCombo3': (['Combo_Attack04', 'Combo_Attack06'], 22.0, 1.0, {}),
+    'BossCombo4': (['Combo_Attack04', 'Combo_Attack05'], 24.0, 1.0, {}),
     # Perilous sweep: the pack's charge (start, hold) and its low horizontal swing, 0.5 m off the ground.
     'BossSweep': (['FocusEnergy_R_Start:-', 'FocusEnergy_R_Loop:-', 'FocusEnergy_R_Attack01'], 35.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': unreal.PerilousType.SWEEP}),
     # Perilous thrust: the lunge whose point travels along the blade (Attack11, blow at 1.07 s).
@@ -458,8 +460,8 @@ SERIES = globals().get('SERIES', {
     # The dash and slash that covers ground: the answer to a player who heals or backs away.
     'BossCloser': (['SPAttack1'], 22.0, 0.8, {}),
     # Phase 2: new strings of the same pieces, and one new attack.
-    'BossCombo5': (['Combo_Attack04', 'Combo_Attack05_1', 'Combo_Attack03_1'], 18.0, 1.0, {}),
-    'BossCombo6': (['Combo_Attack04', 'Combo_Attack06_1', 'Combo_Attack03_2', 'Combo_Attack08'], 18.0, 1.0, {}),
+    'BossCombo5': (['Combo_Attack04', 'Combo_Attack05_1', 'Combo_Attack03_1'], 22.0, 1.0, {}),
+    'BossCombo6': (['Combo_Attack04', 'Combo_Attack06_1', 'Combo_Attack03_2', 'Combo_Attack08'], 22.0, 1.0, {}),
     # The spin-up is the telegraph (the author's Whirlwind_1: start, two turns, power finish); one blow, at the finish.
     'BossWhirlwind': (['Whirlwind_Start:-', 'Whirlwind_Loop:-', 'Whirlwind_Loop:-', 'Whirlwind_PowerEnd1'], 25.0, 1.0, {'heavy': True}),
 })
@@ -469,7 +471,9 @@ phase2 = {}
 for name in ('BossHeavy', 'BossOverhead', 'BossCombo1', 'BossCombo3', 'BossCombo4', 'BossSweep', 'BossThrust', 'BossCloser'):
     source = boss_actions[name]
     hit = source.get_editor_property('hit')
-    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), PHASE2_RATE,
+    # Heavy and perilous blows keep a wind-up of 700 ms at least (the task, section 3): they speed up less.
+    heavy = hit.get_editor_property('heavy') or hit.get_editor_property('perilous_type') != unreal.PerilousType.NONE
+    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), 1.10 if heavy else PHASE2_RATE,
                                heavy=hit.get_editor_property('heavy'), can_guard=hit.get_editor_property('can_guard'),
                                can_deflect=hit.get_editor_property('can_deflect'), perilous_type=hit.get_editor_property('perilous_type'))
 
@@ -490,7 +494,7 @@ RULES = [
     rule(A['BossCombo3'], 0, 380, 1.0, 1),
     rule(A['BossCombo4'], 0, 380, 1.0, 1, delayed=True),
     rule(A['BossSweep'], 0, 420, 0.8, 1, breaker=True),
-    rule(A['BossThrust'], 150, 600, 0.8, 1),
+    rule(A['BossThrust'], 0, 600, 1.0, 1),
     rule(A['BossCloser'], 300, 1000, 0.6, 1, closer=True),
     rule(phase2['BossHeavy'], 0, 420, 0.6, 2),
     rule(phase2['BossOverhead'], 0, 380, 0.6, 2, breaker=True, delayed=True),
@@ -498,7 +502,7 @@ RULES = [
     rule(phase2['BossCombo3'], 0, 380, 0.8, 2),
     rule(phase2['BossCombo4'], 0, 380, 0.8, 2, delayed=True),
     rule(phase2['BossSweep'], 0, 420, 0.8, 2, breaker=True),
-    rule(phase2['BossThrust'], 150, 600, 0.8, 2),
+    rule(phase2['BossThrust'], 0, 600, 1.0, 2),
     rule(phase2['BossCloser'], 300, 1000, 0.6, 2, closer=True),
     rule(A['BossCombo5'], 0, 380, 1.2, 2),
     rule(A['BossCombo6'], 0, 380, 1.2, 2),
@@ -512,6 +516,7 @@ for suffix, side in (('Front', 'F'), ('Back', 'B'), ('Left', 'L'), ('Right', 'R'
     boss_flinches.append(make_action('BossFlinch' + suffix, make_montage('BossFlinch' + suffix, [straight(seq)], [], 0.05, 0.25), 'State.Flinching'))
 boss_flinches[0].set_editor_property('directional_variants', boss_flinches)
 eal.save_asset(boss_flinches[0].get_path_name(), False)
+boss_hit_react = plain_montage('BossHitReact', clip(B + 'Hit_F'), 1.0, 0.05, 0.25)
 boss_repelled = make_action('BossRepelled', make_montage('BossRepelled', [straight(clip(B + 'Hit_F'))], [], 0.05, 0.25), 'State.Flinching')
 defense_hit = clip(B + 'Defense_Hit')
 boss_guard_hit = plain_montage('BossGuardHit', defense_hit, 1.0, 0.03, 0.15)
@@ -551,9 +556,13 @@ for key, value in (
         ('anim_set', boss_set),
         ('attack_set', list(boss_actions.values()) + list(phase2.values())), ('attack_rules', RULES),
         ('guard_hit_montage', boss_guard_hit), ('deflect_montage', boss_deflect), ('posture_break_montage', boss_break),
-        ('death_montage', boss_death), ('life_lost_montage', boss_life_lost), ('hit_react_montage', None),
-        ('flinch_action', boss_flinches[0]), ('knockdown_action', None), ('repelled_action', boss_repelled),
-        ('posture_break_duration', boss_break.get_play_length() + 0.3)):
+        ('death_montage', boss_death), ('life_lost_montage', boss_life_lost),
+        # A blow that lands shows the pack's hit clip but locks nothing: the boss is not stun-locked by a
+        # combo (Sekiro's bosses are not), its next attack cuts the clip short (DECISIONS, D52).
+        ('flinch_action', None), ('hit_react_montage', boss_hit_react), ('knockdown_action', None), ('repelled_action', boss_repelled),
+        ('posture_break_duration', boss_break.get_play_length() + 0.3),
+        # TUNING_LOG, T9: 600 made a fight 2.5 minutes for the Perfect bot; the target is 3-5.
+        ('max_health', 900.0)):
     boss.set_editor_property(key, value)
 eal.save_asset(boss.get_path_name(), False)
 

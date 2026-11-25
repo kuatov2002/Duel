@@ -73,6 +73,17 @@ bool FBossSeriesRuleTest::RunTest(const FString& Parameters)
 				Attack->GetHitWindows(Windows);
 			}
 			TestTrue(FString::Printf(TEXT("%s of %s has a damage window"), *GetNameSafe(Attack), *Data->GetName()), Windows.Num() > 0);
+			if (Windows.Num() > 0 && Data->AttackRules.Num() > 0)
+			{
+				// The task, section 3: a wind-up of at least 400 ms, 700 ms for heavy and perilous blows.
+				const bool bHeavy = Attack->Hit.bHeavy || Attack->Hit.PerilousType != EPerilousType::None;
+				const float MinWindup = bHeavy ? 0.7f : 0.4f;
+				TestTrue(FString::Printf(TEXT("%s of %s: wind-up %.0f ms, at least %.0f"), *Attack->GetName(), *Data->GetName(), Windows[0].X * 1000.f, MinWindup * 1000.f),
+					Windows[0].X >= MinWindup);
+				// And every blow has an answer: a perilous sweep is jumped or dodged, a thrust countered or deflected, the rest blocked or deflected.
+				TestTrue(FString::Printf(TEXT("%s of %s has an answer"), *Attack->GetName(), *Data->GetName()),
+					Attack->Hit.PerilousType != EPerilousType::None || Attack->Hit.bCanGuard || Attack->Hit.bCanDeflect);
+			}
 			for (int32 Index = 1; Index < Windows.Num(); ++Index)
 			{
 				// Worst case: the first blow lands as its window closes, the next as its window opens.

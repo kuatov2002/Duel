@@ -6,13 +6,19 @@
 
 | Ассет | Источник | Лицензия | Где в проекте | Что используется |
 |---|---|---|---|---|
-| Paragon: Greystone | Epic Games, https://www.fab.com/listings/122fd7bf-6f12-4304-a930-cccbbacdaebc | Fab Standard License, бесплатно (Personal и Professional). Только для проектов на Unreal Engine. Товарный знак PARAGON нельзя использовать в названии и рекламе игры. | `Content/ParagonGreystone` | тело игрока, меч, клипы атак и реакций, AnimBP, искры и вспышка попадания |
-| Paragon: Twinblast | Epic Games, https://www.fab.com/listings/9fa88852-5711-42e1-94fa-2491498a64da | Fab Standard License, бесплатно (Personal и Professional). Те же условия, что у Greystone. | `Content/ParagonTwinblast`; перенесённые клипы в `Content/Duel/Retargeted` | четыре клипа `Evade_*`, перенесённые на скелет Greystone: шаг-уклонение |
-| GDH Anim Sample 5.7 | передан пользователем архивом `GDHAnimSample 5.7`; лицензию и страницу источника нужно уточнить у пользователя | не уточнена | `Content/GDHAnimSample`; копии клипов в `Content/Duel/Animations` | комбо одноручного меча для игрока, комбо двуручного меча для босса, меши `SM_Sword` и `SM_Katana` |
-| Free Realistic Sword Sound Effects Pack | Modern Monkey Studios, https://www.fab.com/listings/041c5773-f40e-4ae6-bb8b-8a3f36b20c27 | Fab Standard License, бесплатно (Personal и Professional) | `Content/RealisticSwordSoundEffects` | звуки Perfect, Late и Guard |
-| Манекены (Manny, Quinn), прототипные меши | шаблон Third Person, Unreal Engine 5.9 | Unreal Engine EULA | `Content/Characters`, `Content/LevelPrototyping` | больше не используются игроком; оставлены для будущего ретаргетинга |
-| Базовые формы (куб, сфера) | контент движка | Unreal Engine EULA | `/Engine/BasicShapes` | куб-противник, вспышки исходов |
-| Звук попадания по телу и три запасных звука исходов | сгенерированы `Scripts/MakePlaceholderSounds.py` | собственная работа | `SourceAudio`, `Content/Duel/Audio` | звук Hit |
+| Sword Animation Pack (папка `SwordAni65b3b126bd57V1`) | передан пользователем, `Downloads/UnrealAnims` | уточнить у пользователя (пак с Fab/Marketplace) | `Content/Sword_Animations`; перенос на Manny в `Content/Duel/Anims/Player` | все клипы игрока, меч `Sword` |
+| GreatSword Animset | передан пользователем, `Downloads/UnrealAnims` | уточнить у пользователя | `Content/GreatSword`; перенос в `Content/Duel/Anims/Boss` | все клипы босса, оружие `GreatSword_01` |
+| Free Realistic Sword Sound Effects Pack | Modern Monkey Studios, https://www.fab.com/listings/041c5773-f40e-4ae6-bb8b-8a3f36b20c27 | Fab Standard License, бесплатно | `Content/RealisticSwordSoundEffects` | звуки Perfect и Late |
+| Free Game Sound Effects Starter Pack - 65 Free Sounds | Tiny Bat Products, https://www.fab.com/listings/c00b1073-0f0b-42be-a049-fc4c22d0243f | Fab Standard License, бесплатно | `Content/FreeGameSoundsVol1` | свисты, шаги, пробитие, добивание |
+| Free Game Sound Effects Sampler - 33 Sounds from 12 Packs | Outta This World Audio, https://www.fab.com/listings/41e52f11-7620-464b-b0d6-490260eec914 | Fab Standard License, бесплатно | `Content/FreeSampler` | удар по блоку и по телу, сигнал опасной атаки, лечение |
+| Sparks Embers | CGHOW, https://www.fab.com/listings/48e20eb7-0812-4670-b206-44d3b5aa8a01 | Fab Standard License, бесплатно | `Content/Sparks_Embers` | искры стали о сталь, искры лечения |
+| Манекен UE5 Manny | шаблон Third Person, Unreal Engine 5.9 | Unreal Engine EULA | `Content/Characters` | тела обоих бойцов |
+
+Остальные паки из `Downloads/UnrealAnims` (Hammer, Katana, BossAnimationsPack, Bossy Enemy, Brutal axe & shield, GreatDualBlade, Sword sheath) скопированы в `Content` только для сравнения (`Docs/PackComparison`) и в бою не используются.
+
+## Больше не используется в бою
+
+Paragon Greystone, Paragon Twinblast, GDH Anim Sample, клипы шаблона: остались на диске, ничего в бою на них не ссылается. Куб-противник и `L_Greybox` оставлены только для старых тестов.
 
 ## Установлено, но пока не подключено
 

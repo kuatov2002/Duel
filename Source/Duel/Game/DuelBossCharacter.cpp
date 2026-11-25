@@ -147,10 +147,10 @@ void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 	{
 		// Countered in the middle of a thrust (the mikiri): the lunge is stopped and posture takes the blow.
 		Combat->AddPosture(CounterPosture, true);
-		if (!Combat->IsPostureBroken() && Combat->GetData().FlinchAction)
+		if (!Combat->IsPostureBroken() && Combat->GetData().RepelledAction)
 		{
 			Combat->EndAction();
-			Combat->StartAction(Combat->GetData().FlinchAction, FVector2D(0.f, 1.f));
+			Combat->StartAction(Combat->GetData().RepelledAction, FVector2D(0.f, 1.f));
 		}
 		SetPerilousSignal(false);
 		return;

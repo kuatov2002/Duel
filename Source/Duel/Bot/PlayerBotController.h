@@ -98,6 +98,7 @@ private:
 	 */
 	double PerceivedTime = 0.0;
 	double HoldGuardUntil = 0.0;
+	double NextProgressLog = 0.0;
 	/** What the planned answer is: 'G' deflect, 'B' block, 'J' jump, 'D' dodge, 'C' counter. */
 	TCHAR PlannedAnswer = 'G';
 	double MoveToBossUntil = 0.0;

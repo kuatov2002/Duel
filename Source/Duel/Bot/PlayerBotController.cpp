@@ -305,6 +305,16 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 			Inject(Input->AttackAction, FVector2D(1.f, 0.f));
 		}
 
+		if (Now >= NextProgressLog)
+		{
+			// A long headless run says where it is, so a stall can be told from slowness.
+			NextProgressLog = Now + 10.0;
+			const UCombatComponent* Self = BotPawn->FindComponentByClass<UCombatComponent>();
+			UE_LOG(LogDuel, Display, TEXT("BotProgress t=%.0f boss_hp=%.0f boss_posture=%.0f boss_lives=%d player_hp=%.0f deaths=%d kills=%d boss_action=%s player_action=%s boss_at=%s player_at=%s guard=%d broken=%d"),
+				Now, BossCombat->GetHealth(), BossCombat->GetPosture(), BossCombat->GetLivesLeft(), Self->GetHealth(), NumDeaths, NumBossKills,
+				*GetNameSafe(BossCombat->GetCurrentAction()), *GetNameSafe(Self->GetCurrentAction()), *Boss->GetActorLocation().ToCompactString(), *BotPawn->GetActorLocation().ToCompactString(),
+				BossCombat->IsGuardHeld() ? 1 : 0, BossCombat->IsPostureBroken() ? 1 : 0);
+		}
 		if (RunSeconds > 0.f && Now >= RunSeconds)
 		{
 			RunSeconds = 0.f;
