@@ -274,6 +274,13 @@ struct FFighterAnimSet
 	UPROPERTY(EditAnywhere, Category = "Animation|Guard", meta = (ClampMin = 0, Units = "s"))
 	float GuardBlendIn = 0.05f;
 
+	/**
+	 * Scale on the travel of the locomotion clips (not of actions). Where a pack's walk carries the body
+	 * further than its feet step, the capsule follows the feet instead of the root (DECISIONS, D53).
+	 */
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ClampMin = 0.5, ClampMax = 1.5))
+	float LocomotionTravelScale = 1.f;
+
 	/** Cross-fade between the other links of the chains. */
 	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ClampMin = 0, Units = "s"))
 	float BlendTime = 0.15f;

@@ -196,6 +196,8 @@ void ADuelFighter::AimAttack(const UActionData* Action)
 void ADuelFighter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+	// Actions travel as authored; locomotion as far as the feet step (FFighterAnimSet::LocomotionTravelScale).
+	SetAnimRootMotionTranslationScale(Combat->IsActionActive() ? 1.f : Combat->GetData().AnimSet.LocomotionTravelScale);
 }
 
 void ADuelFighter::Landed(const FHitResult& Hit)

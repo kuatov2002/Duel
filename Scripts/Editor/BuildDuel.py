@@ -366,17 +366,49 @@ player_break = plain_montage('GuardBreak', clip(P + 'Block_Hit_Break'), 1.0, 0.0
 player_death = plain_montage('Death', clip(P + 'Hit_Combat_Death'), 1.0, 0.05, 0.0)
 
 
+MAX_SLIDE = 10.0  # the task, section 3
+
+
+def foot_slide(seq, scale=1.0):
+    """Scripts/Editor/MeasureFootSlide.py, same metric: weight-bearing heel and ball speed on the ground
+    over the capsule's speed, in %. None if the body hardly moves."""
+    n = int(seq.get_play_length() * 120)
+    frames = [ape.get_anim_pose_at_time(seq, i / 120.0, OPT) for i in range(n + 1)]
+    root = [ape.get_bone_pose(f, 'root', WORLD).translation for f in frames]
+    ground = moved = 0.0
+    for side in ('l', 'r'):
+        for bone in ('foot_', 'ball_'):
+            pos = [ape.get_bone_pose(f, bone + side, WORLD).translation for f in frames]
+            cut = sorted(p.z for p in pos)[int(len(pos) * 0.25)]
+            for i in range(n):
+                if pos[i].z <= cut and pos[i + 1].z <= cut:
+                    body = root[i + 1] - root[i]
+                    g = (pos[i + 1] - pos[i]) - body + body * scale
+                    ground += (g.x ** 2 + g.y ** 2) ** 0.5
+                    moved += (body.x ** 2 + body.y ** 2) ** 0.5 * scale
+    return 100.0 * ground / moved if moved > 1.0 else None
+
+
+def keep_if_planted(seq, scale=1.0):
+    """A start or stop of the pack plays only if its feet hold (<= 10%); otherwise the loop is joined or left
+    by a cross-fade (DECISIONS, D53)."""
+    pct = foot_slide(seq, scale)
+    ok = pct is not None and pct <= MAX_SLIDE
+    report.append('  %s: slide %s -> %s' % (seq.get_name(), '%.1f%%' % pct if pct is not None else '-', 'kept' if ok else 'cross-fade instead'))
+    return seq if ok else None
+
+
 def dirs(prefix, suffix='_RM'):
     order = ('F_0', 'F_R_45', 'F_R_90', 'B_R_45', 'B_180', 'B_L_45', 'F_L_90', 'F_L_45')
     d = unreal.DirectionalClips()
-    d.set_editor_property('clips', [clip(P + prefix + o + suffix) for o in order])
+    d.set_editor_property('clips', [keep_if_planted(clip(P + prefix + o + suffix)) for o in order])
     return d
 
 
 player_set = unreal.FighterAnimSet()
 for key, value in (
         ('idle', clip(P + 'Idle_Combat')),
-        ('run_loop', clip(P + 'Run_Combat_Loop_F_0_RM')), ('run_start', clip(P + 'Run_Combat_Start_F_0_RM')), ('run_stop', clip(P + 'Run_Combat_Stop_F_0_RM')),
+        ('run_loop', clip(P + 'Run_Combat_Loop_F_0_RM')), ('run_start', keep_if_planted(clip(P + 'Run_Combat_Start_F_0_RM'))), ('run_stop', clip(P + 'Run_Combat_Stop_F_0_RM')),
         ('strafe_loop', eal.load_asset(CHARS + 'BS_Player_Walk')), ('strafe_starts', dirs('Walk_Combat_Start_')), ('strafe_stops', dirs('Walk_Combat_Stop_')),
         ('guard_start', clip(P + 'Block_Start')), ('guard_loop', clip(P + 'Block_Loop')), ('guard_end', clip(P + 'Block_End')),
         ('guard_move_loop', eal.load_asset(CHARS + 'BS_Player_GuardWalk')), ('guard_move_starts', dirs('Walk_Block_Start_')), ('guard_move_stops', dirs('Walk_Block_Stop_')),
@@ -533,8 +565,11 @@ boss_death = plain_montage('BossDeath', clip(B + 'Die_1'), 1.0, 0.1, 0.0)
 
 def bdirs(prefix, suffix):
     d = unreal.DirectionalClips()
-    d.set_editor_property('clips', [clip(B + prefix + o + suffix) for o in ('F', 'R', 'B', 'L')])
+    d.set_editor_property('clips', [keep_if_planted(clip(B + prefix + o + suffix), BOSS_TRAVEL) for o in ('F', 'R', 'B', 'L')])
     return d
+
+
+BOSS_TRAVEL = 0.87
 
 
 boss_set = unreal.FighterAnimSet()
@@ -545,6 +580,8 @@ for key, value in (
         ('guard_start', clip(B + 'Defense_Start')), ('guard_loop', clip(B + 'Defense_Loop')), ('guard_end', clip(B + 'Defense_End')),
         ('guard_move_loop', None), ('jump_start', clip(B + 'Jump_Start')), ('jump_loop', clip(B + 'Jump_Loop')), ('jump_land', clip(B + 'Jump_End')),
         ('guard_start_rate', 1.25), ('guard_blend_in', 0.05), ('blend_time', 0.2),
+        # The pack's strafe walk carries the root 13% further than the feet step (MeasureFootSlide.py): D53.
+        ('locomotion_travel_scale', BOSS_TRAVEL),
         ('guard_start_offset', first_motion(clip(B + 'Defense_Start'), 'GreatSwordTip'))):
     boss_set.set_editor_property(key, value)
 
@@ -588,7 +625,8 @@ def locomotion_clips(anim_set):
             clips.add(seq)
     for key in ('strafe_starts', 'strafe_stops', 'guard_move_starts', 'guard_move_stops'):
         for seq in anim_set.get_editor_property(key).get_editor_property('clips'):
-            clips.add(seq)
+            if seq:
+                clips.add(seq)
     for key in ('strafe_loop', 'guard_move_loop'):
         space = anim_set.get_editor_property(key)
         if space:
