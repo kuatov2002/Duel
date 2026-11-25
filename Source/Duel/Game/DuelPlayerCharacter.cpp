@@ -1,9 +1,14 @@
 #include "Game/DuelPlayerCharacter.h"
+#include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
+#include "Game/DuelBossCharacter.h"
+#include "Kismet/GameplayStatics.h"
+#include "NiagaraFunctionLibrary.h"
 #include "Combat/CombatantData.h"
 #include "Combat/WeaponTraceComponent.h"
 #include "Duel.h"
 #include "Game/DuelGameMode.h"
+#include "Game/DuelMenu.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
 #include "Bot/PlayerBotController.h"
@@ -32,25 +37,10 @@ namespace
 {
 	// Section 7: the camera looks down so the player sits in the lower third.
 	constexpr float DefaultCameraPitch = -11.f;
-	// Landing: the body arrives with its air speed while the landing clip plants both feet.
-	// Most of the speed is dropped at touchdown and the stick is ignored for a moment, so the
-	// feet do not slide under a planted pose.
-	constexpr float LandingSpeedKept = 0.25f;
-	constexpr float LandingLockSeconds = 0.2f;
-
-	// Section 2.1: run, and strafe while locked on; turn rates out of and in lock-on.
-	// Both are the speeds the locomotion clips were authored for (jog 600, walk 300), so each
-	// plays alone and the feet hold; at the document's 450 the run was a blend of the two and
-	// slid by 15% (TUNING_LOG, T5).
-	constexpr float RunSpeed = 600.f;
-	constexpr float StrafeSpeed = 300.f;
-	// Walking behind a raised guard: slower than a strafe, the price of being covered.
-	constexpr float GuardWalkSpeed = 200.f;
+	// Speeds are the pack's: the locomotion clips carry root motion and move the capsule
+	// (DECISIONS, D46). Only turning is the game's.
 	// REFERENCE_SPEC, H: a turn on the spot takes no more than 0.2 s, so 180 degrees need 900 a second.
 	constexpr float FreeTurnRate = 900.f;
-	// REFERENCE_SPEC, H: up to running speed in 0.15-0.25 s, to a stop in 0.10-0.15 s.
-	constexpr float SecondsToRun = 0.2f;
-	constexpr float SecondsToStop = 0.125f;
 	// Soft auto-target without lock-on: a cone of 60 degrees, 4 m deep.
 	constexpr float SoftTargetRange = 400.f;
 	constexpr float SoftTargetHalfAngle = 30.f;
@@ -70,16 +60,11 @@ namespace
 
 ADuelPlayerCharacter::ADuelPlayerCharacter()
 {
-	// Free: the body turns to where it walks. Locked on: it turns to the target (see Tick).
+	// The body turns by Tick's rules: to the stick when free, to the target when locked on, to the
+	// camera when guarding. It travels only by the root motion of its clips.
 	bUseControllerRotationYaw = false;
-	GetCharacterMovement()->bOrientRotationToMovement = true;
-	GetCharacterMovement()->RotationRate = FRotator(0.f, FreeTurnRate, 0.f);
-	GetCharacterMovement()->MaxWalkSpeed = RunSpeed;
-	GetCharacterMovement()->MaxAcceleration = RunSpeed / SecondsToRun;
-	// A stop is a straight ramp of known length: friction off for braking, deceleration only.
-	GetCharacterMovement()->bUseSeparateBrakingFriction = true;
-	GetCharacterMovement()->BrakingFriction = 0.f;
-	GetCharacterMovement()->BrakingDecelerationWalking = RunSpeed / SecondsToStop;
+	GetCharacterMovement()->bOrientRotationToMovement = false;
+	GetCharacterMovement()->bUseControllerDesiredRotation = false;
 
 	LockOn = CreateDefaultSubobject<ULockOnComponent>(TEXT("LockOn"));
 
@@ -121,24 +106,16 @@ void ADuelPlayerCharacter::BeginPlay()
 	SpawnTransform = GetActorTransform();
 	BaseFieldOfView = Camera->FieldOfView;
 	Combat->OnReset.AddUObject(this, &ADuelPlayerCharacter::HandleCombatReset);
+	Combat->OnActionStarted.AddUObject(this, &ADuelPlayerCharacter::HandleActionStarted);
 	if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
 	{
 		GameMode->RegisterPlayer(Combat);
 	}
 }
 
-void ADuelPlayerCharacter::OnJumped_Implementation()
+bool ADuelPlayerCharacter::IsMovingFree() const
 {
-	Super::OnJumped_Implementation();
-	Combat->PlayReaction(Combat->GetData().JumpStartMontage);
-}
-
-void ADuelPlayerCharacter::Landed(const FHitResult& Hit)
-{
-	Super::Landed(Hit);
-	Combat->PlayReaction(Combat->GetData().JumpLandMontage);
-	GetCharacterMovement()->Velocity *= FVector(LandingSpeedKept, LandingSpeedKept, 1.f);
-	LandingLockUntil = GetWorld()->GetTimeSeconds() + LandingLockSeconds;
+	return !LockOn->IsLocked() && !Combat->IsGuardHeld();
 }
 
 void ADuelPlayerCharacter::Tick(float DeltaTime)
@@ -146,30 +123,32 @@ void ADuelPlayerCharacter::Tick(float DeltaTime)
 	Super::Tick(DeltaTime);
 
 	const AActor* Target = LockOn->GetTarget();
-	UCharacterMovementComponent* Movement = GetCharacterMovement();
-	// Guarding strafes like lock-on does: the body keeps facing the way the camera looks while
-	// the legs play the directional locomotion under the guard's upper-body pose.
-	const bool bGuarding = Combat->IsGuardHeld();
-	const bool bStrafe = Target || bGuarding;
 	// During an action the body turns only as far as the action's tracking windows allow
 	// (REFERENCE_SPEC, H): freely in the wind-up, slowly up to the end of the damage window,
-	// not at all in the recovery. The movement component keeps its hands off meanwhile.
-	const bool bActing = Combat->IsActionActive();
-	Movement->bOrientRotationToMovement = !bStrafe && !bActing;
-	// Locked on, the body faces the target itself: the camera looks past it to one side
-	// (ULockOnComponent::YawOffset), and the guard arc must be centred on the opponent.
-	Movement->bUseControllerDesiredRotation = bStrafe && !Target && !bActing;
-	if (bActing)
+	// not at all in the recovery.
+	if (Combat->IsActionActive())
 	{
 		const AActor* Aim = GetAttackTarget();
 		TurnTowards(Aim ? Aim->GetActorLocation() - GetActorLocation() : MoveWorld, Combat->GetTrackingRate(), DeltaTime);
 	}
 	else if (Target)
 	{
+		// Locked on, the body faces the target: the camera looks past it to one side
+		// (ULockOnComponent::YawOffset), and the guard arc must be centred on the opponent.
 		TurnTowards(Target->GetActorLocation() - GetActorLocation(), LockedTurnRate, DeltaTime);
 	}
-	Movement->RotationRate.Yaw = bStrafe ? LockedTurnRate : FreeTurnRate;
-	Movement->MaxWalkSpeed = bGuarding ? GuardWalkSpeed : Target ? StrafeSpeed : RunSpeed;
+	else if (Combat->IsGuardHeld())
+	{
+		// Guarding without a lock, the body keeps to the camera and the legs strafe under the guard.
+		TurnTowards(FRotator(0.f, GetControlRotation().Yaw, 0.f).Vector(), LockedTurnRate, DeltaTime);
+	}
+	else if (!MoveWorld.IsNearlyZero() && !Combat->IsPostureBroken() && !Combat->IsAirborne())
+	{
+		TurnTowards(MoveWorld, FreeTurnRate, DeltaTime);
+	}
+	// The stick in the body's own frame, every frame: the body turns under a held stick.
+	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(MoveWorld);
+	Combat->SetMoveIntent(FVector2D(Local.Y, Local.X));
 
 	const float Arm = FVector::Dist(Camera->GetComponentLocation(), CameraBoom->GetComponentLocation());
 	const float Squeeze = 1.f - FMath::Clamp(Arm / SqueezedArm, 0.f, 1.f);
@@ -291,6 +270,10 @@ void ADuelPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInpu
 
 void ADuelPlayerCharacter::Request(EActionInput Input)
 {
+	if (Input == EActionInput::Dodge && TryCounter())
+	{
+		return;
+	}
 	if (Input == EActionInput::Dodge && !LockOn->IsLocked() && !Combat->IsGuardHeld() && !Combat->IsActionActive() && !MoveWorld.IsNearlyZero())
 	{
 		// Free movement: the step goes where the stick points, body first (section 2.5). Locked
@@ -311,26 +294,10 @@ void ADuelPlayerCharacter::Move(const FInputActionValue& Value)
 	const float StickYaw = Locked ? (Locked->GetActorLocation() - GetActorLocation()).Rotation().Yaw : GetControlRotation().Yaw;
 	const FRotationMatrix CameraYaw(FRotator(0.f, StickYaw, 0.f));
 	const FVector World = CameraYaw.GetUnitAxis(EAxis::X) * Axis.Y + CameraYaw.GetUnitAxis(EAxis::Y) * Axis.X;
+	// Only the intent is recorded: the clips move the body, Tick turns it.
 	MoveWorld = World;
 	const FVector Local = GetActorTransform().InverseTransformVectorNoScale(World);
 	Combat->SetMoveIntent(FVector2D(Local.Y, Local.X));
-	if (Combat->IsActionActive() || Combat->IsPostureBroken())
-	{
-		// Attacks and steps move by root motion only: exact distance, predictable spacing.
-		// A broken guard roots the fighter: the stagger is a full-body pose.
-		return;
-	}
-	if (GetWorld()->GetTimeSeconds() < LandingLockUntil)
-	{
-		return;
-	}
-	if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
-	{
-		// Walking away cuts the rest of the landing clip short: it is a full-body pose and
-		// would slide. Does nothing when the clip is not playing.
-		Anim->Montage_Stop(0.2f, Combat->GetData().JumpLandMontage);
-	}
-	AddMovementInput(World);
 }
 
 void ADuelPlayerCharacter::StopMoving(const FInputActionValue& Value)
@@ -346,7 +313,44 @@ void ADuelPlayerCharacter::Look(const FInputActionValue& Value)
 		// The camera belongs to the lock while it holds.
 		return;
 	}
-	const FVector2D Axis = Value.Get<FVector2D>();
+	const FDuelMenu& Settings = FDuelMenu::Get();
+	const FVector2D Axis = Value.Get<FVector2D>() * Settings.LookSensitivity;
 	AddControllerYawInput(Axis.X);
-	AddControllerPitchInput(Axis.Y);
+	AddControllerPitchInput(Settings.bInvertY ? -Axis.Y : Axis.Y);
+}
+
+bool ADuelPlayerCharacter::TryCounter()
+{
+	const UActionData* Counter = Combat->GetData().CounterAction;
+	const ADuelBossCharacter* Boss = Cast<ADuelBossCharacter>(GetAttackTarget());
+	if (!Counter || !Boss || Combat->IsActionActive() || Combat->IsAirborne() || Combat->IsPostureBroken() || !Boss->IsThrustIncoming())
+	{
+		return false;
+	}
+	// Into the thrust, as in Sekiro: the stick at rest or pointing at the boss, not away or aside.
+	const FVector ToBoss = (Boss->GetActorLocation() - GetActorLocation()).GetSafeNormal2D();
+	if (!MoveWorld.IsNearlyZero() && FVector::DotProduct(MoveWorld.GetSafeNormal2D(), ToBoss) < 0.5f)
+	{
+		return false;
+	}
+	SetActorRotation(FRotator(0.f, ToBoss.Rotation().Yaw, 0.f));
+	Combat->StartAction(Counter);
+	return true;
+}
+
+void ADuelPlayerCharacter::HandleActionStarted(const UActionData* Action)
+{
+	// The pack has no clip for drinking: the heal is the stance held, with its sound and light (DECISIONS, D49).
+	const UCombatantData& D = Combat->GetData();
+	if (Action && Action->HealFraction > 0.f)
+	{
+		if (D.HealSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, D.HealSound, GetActorLocation());
+		}
+		if (D.HealEffect)
+		{
+			UNiagaraFunctionLibrary::SpawnSystemAttached(D.HealEffect, GetMesh(), TEXT("spine_03"), FVector::ZeroVector, FRotator::ZeroRotator, EAttachLocation::SnapToTarget, true);
+		}
+	}
 }

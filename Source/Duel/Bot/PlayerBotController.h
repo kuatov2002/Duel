@@ -15,6 +15,7 @@ enum class EBotStyle : uint8
 	Timed,   // reacts to each wind-up and times a press, with human delay and error
 	Spammer, // mashes guard without looking at the attack
 	Turtle,  // holds guard forever
+	Roller,  // dodges whenever an attack comes, never guards
 	Scripted // presses a fixed list of buttons at fixed times, for captures (-BotScript=<name>)
 };
 
@@ -32,6 +33,12 @@ struct FBotProfile
 	float AimLead = 0.075f;
 	/** Attacks while the boss recovers and delivers deathblows. Without it a bot can only survive. */
 	bool bAttacks = false;
+	/** Share of ordinary blows met with a held guard instead of a timed press. */
+	float BlockShare = 0.f;
+	/** Answers perilous attacks the way the game asks (jump or dodge a sweep, counter a thrust); otherwise it treats them as ordinary blows. */
+	bool bKnowsPerilous = false;
+	/** Heals when low. */
+	bool bHeals = false;
 };
 
 /**
@@ -67,6 +74,8 @@ private:
 	void TickScript(double Now);
 	float Gaussian();
 	void HandleHitResolved(const FHitResolution& Resolution);
+	/** Sends the planned answer to the strike: guard press, held guard, jump, dodge or counter. */
+	void Answer(double Now);
 	void WriteSummary();
 
 	FBotProfile Profile;
@@ -89,6 +98,10 @@ private:
 	 */
 	double PerceivedTime = 0.0;
 	double HoldGuardUntil = 0.0;
+	/** What the planned answer is: 'G' deflect, 'B' block, 'J' jump, 'D' dodge, 'C' counter. */
+	TCHAR PlannedAnswer = 'G';
+	double MoveToBossUntil = 0.0;
+	FName LastHitBy;
 
 	// Run totals.
 	int32 OutcomeCounts[5] = {};
@@ -103,4 +116,8 @@ private:
 	float DamageTaken = 0.f;
 	double SumOffsetMs = 0.0;
 	int32 NumOffsets = 0;
+	int32 AnswerCounts[5] = {}; // deflect press, block, jump, dodge, counter
+	int32 NumAvoided = 0;
+	int32 NumHeals = 0;
+	TMap<FName, int32> DeathsByAttack;
 };

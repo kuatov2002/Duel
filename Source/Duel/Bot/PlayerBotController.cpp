@@ -1,6 +1,9 @@
 #include "Bot/PlayerBotController.h"
 #include "Game/LockOnComponent.h"
+#include "Combat/ActionData.h"
 #include "Combat/CombatComponent.h"
+#include "Combat/CombatantData.h"
+#include "Game/DuelBossCharacter.h"
 #include "Duel.h"
 #include "Game/DuelInputConfig.h"
 #include "Game/DuelSettings.h"
@@ -32,12 +35,13 @@ namespace
 	{
 		static const FBotProfile Profiles[] =
 		{
-			// Name, Style, ReactionTime, MotorNoise, IntervalNoise, AimLead, bAttacks
-			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f, true },
+			// Name, Style, ReactionTime, MotorNoise, IntervalNoise, AimLead, bAttacks, BlockShare, bKnowsPerilous, bHeals
+			{ TEXT("Perfect"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f, true, 0.f, true, true },
 			// Starting guess; to be replaced by the values Scripts/AnalyzeOffsets.py prints for a human session.
-			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f, true },
-			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f },
-			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f },
+			{ TEXT("Good"), EBotStyle::Timed, 0.25f, 0.035f, 0.07f, 0.075f, true, 0.25f, true, true },
+			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f, true },
+			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f, true },
+			{ TEXT("Roller"), EBotStyle::Roller, 0.25f, 0.035f, 0.07f, 0.075f, true },
 			{ TEXT("Script"), EBotStyle::Scripted, 0.f, 0.f, 0.f, 0.f },
 		};
 		for (const FBotProfile& Candidate : Profiles)
@@ -153,7 +157,18 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 	if (UCombatComponent* Combat = InPawn->FindComponentByClass<UCombatComponent>())
 	{
 		Combat->OnHitResolved.AddUObject(this, &APlayerBotController::HandleHitResolved);
-		Combat->OnDied.AddWeakLambda(this, [this]() { ++NumDeaths; });
+		Combat->OnDied.AddWeakLambda(this, [this]()
+		{
+			++NumDeaths;
+			++DeathsByAttack.FindOrAdd(LastHitBy);
+		});
+		Combat->OnActionStarted.AddWeakLambda(this, [this](const UActionData* Action)
+		{
+			if (Action && Action->HealFraction > 0.f)
+			{
+				++NumHeals;
+			}
+		});
 		Combat->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumGuardBreaks; });
 	}
 	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
@@ -240,7 +255,8 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 				UE_LOG(LogDuel, Display, TEXT("Bot locked on %s."), *GetNameSafe(LockOn->GetTarget()));
 			}
 		}
-		if (ToBoss.Size2D() > EngageDistance)
+		const float Reach = EngageDistance * Boss->GetActorScale3D().X;
+		if (ToBoss.Size2D() > Reach || Now < MoveToBossUntil)
 		{
 			Inject(Input->MoveAction, FVector2D(0.f, 1.f));
 		}
@@ -261,6 +277,18 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		case EBotStyle::Turtle:
 			HoldGuardUntil = Now + 1.0;
 			break;
+		case EBotStyle::Roller:
+			PerceivedTime += DeltaTime * BotPawn->CustomTimeDilation;
+			TickTimed(Telegraph, PerceivedTime);
+			break;
+		}
+
+		// Low on health with the boss not swinging: drink.
+		const UCombatComponent* Own = BotPawn->FindComponentByClass<UCombatComponent>();
+		if (Profile.bHeals && Own && Own->GetHealth() < Own->GetData().MaxHealth * 0.4f && Own->GetHealChargesLeft() > 0
+			&& !Own->IsActionActive() && (Telegraph.StrikeTimes.Num() == 0 || Telegraph.bRecovering))
+		{
+			Inject(Input->HealAction, FVector2D(1.f, 0.f));
 		}
 
 		if (Now < HoldGuardUntil)
@@ -271,7 +299,7 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 		// Its turn: the boss is recovering or open. One tap per interval; the game's own buffer
 		// and combo window turn the taps into a combo, and a tap next to an open boss into a deathblow.
 		const bool bBossOpen = BossCombat->IsPostureBroken() || Telegraph.bRecovering;
-		if (Profile.bAttacks && bBossOpen && !BossCombat->IsDead() && ToBoss.Size2D() < AttackDistance
+		if (Profile.bAttacks && bBossOpen && !BossCombat->IsDead() && ToBoss.Size2D() < AttackDistance * Boss->GetActorScale3D().X
 			&& FMath::Fmod(Now, static_cast<double>(AttackTapInterval)) < AttackTapInterval * 0.3)
 		{
 			Inject(Input->AttackAction, FVector2D(1.f, 0.f));
@@ -308,19 +336,80 @@ void APlayerBotController::TickTimed(const FBossTelegraph& Boss, double Now)
 		// counts that interval from the cue, and counts longer intervals less precisely.
 		const float Interval = Boss.StrikeTimes[Strike] - CueOffset;
 		const float Error = Gaussian() * Profile.MotorNoise + Gaussian() * Profile.IntervalNoise * Interval;
-		PlannedPressTime = FMath::Max(CueTime + Interval - Profile.AimLead + Error, CueTime + Profile.ReactionTime);
+		// Each answer has its own moment: a deflect just before the blade, a guard well before,
+		// a jump or a dodge early enough to be in the air or the invulnerable frames.
+		float Lead = Profile.AimLead;
+		if (Profile.Style == EBotStyle::Roller)
+		{
+			PlannedAnswer = 'D';
+			Lead = 0.2f;
+		}
+		else if (Profile.bKnowsPerilous && Boss.Perilous == EPerilousType::Sweep)
+		{
+			PlannedAnswer = Random.FRand() < 0.5f ? 'J' : 'D';
+			Lead = PlannedAnswer == 'J' ? 0.3f : 0.2f;
+		}
+		else if (Profile.bKnowsPerilous && Boss.Perilous == EPerilousType::Thrust && Strike == 0)
+		{
+			PlannedAnswer = 'C';
+			Lead = 0.3f;
+		}
+		else
+		{
+			PlannedAnswer = Random.FRand() < Profile.BlockShare && Boss.Perilous == EPerilousType::None ? 'B' : 'G';
+			Lead = PlannedAnswer == 'B' ? 0.35f : Profile.AimLead;
+		}
+		PlannedPressTime = FMath::Max(CueTime + Interval - Lead + Error, CueTime + Profile.ReactionTime);
 	}
 
 	if (Now >= PlannedPressTime)
 	{
-		HoldGuardUntil = GetWorld()->GetTimeSeconds() + TapHoldTime;
+		Answer(GetWorld()->GetTimeSeconds());
 		PlannedPressTime = TNumericLimits<double>::Max();
+	}
+}
+
+void APlayerBotController::Answer(double Now)
+{
+	switch (PlannedAnswer)
+	{
+	case 'B':
+		// Held through the blow: a block, not a deflect (the press is early on purpose).
+		HoldGuardUntil = Now + 0.6;
+		++AnswerCounts[1];
+		break;
+	case 'J':
+		Inject(Input->JumpAction, FVector2D(1.f, 0.f));
+		++AnswerCounts[2];
+		break;
+	case 'D':
+		// Locked on, the dodge goes back unless the stick says otherwise: away from the blade.
+		Inject(Input->MoveAction, FVector2D(0.f, -1.f));
+		Inject(Input->DodgeAction, FVector2D(1.f, 0.f));
+		++AnswerCounts[3];
+		break;
+	case 'C':
+		// Into the thrust: the stick towards the boss and a dodge (the game turns it into the counter).
+		MoveToBossUntil = Now + 0.1;
+		Inject(Input->MoveAction, FVector2D(0.f, 1.f));
+		Inject(Input->DodgeAction, FVector2D(1.f, 0.f));
+		++AnswerCounts[4];
+		break;
+	default:
+		HoldGuardUntil = Now + TapHoldTime;
+		++AnswerCounts[0];
+		break;
 	}
 }
 
 void APlayerBotController::HandleHitResolved(const FHitResolution& Resolution)
 {
 	++OutcomeCounts[static_cast<int32>(Resolution.Outcome)];
+	if (Resolution.Outcome == EHitOutcome::Hit)
+	{
+		LastHitBy = Resolution.AttackId;
+	}
+	NumAvoided += Resolution.Outcome == EHitOutcome::Avoided ? 1 : 0;
 	DamageTaken += Resolution.DamageDealt;
 	if (Resolution.bHadPress)
 	{
@@ -346,6 +435,26 @@ void APlayerBotController::WriteSummary()
 		OutcomeCounts[static_cast<int32>(EHitOutcome::Guard)], OutcomeCounts[static_cast<int32>(EHitOutcome::Hit)],
 		DamageTaken, NumDeaths, NumGuardBreaks, NumBossBreaks, NumBossKills, FirstPhaseSeconds, FirstKillSeconds, NumOffsets > 0 ? SumOffsetMs / NumOffsets : 0.0);
 	FFileHelper::SaveStringToFile(Summary, *SummaryPath, FFileHelper::EEncodingOptions::AutoDetect, &IFileManager::Get(), FILEWRITE_Append);
+
+	// What the bot answered with, what killed it, and how much of the fight each boss attack took.
+	FString Detail = FString::Printf(TEXT("profile=%s seconds=%.0f attempts=%d wins=%d deaths=%d heals=%d avoided=%d answers: deflect=%d block=%d jump=%d dodge=%d counter=%d\n"),
+		*Profile.Name.ToString(), GetWorld()->GetTimeSeconds(), NumDeaths + NumBossKills, NumBossKills, NumDeaths, NumHeals, NumAvoided,
+		AnswerCounts[0], AnswerCounts[1], AnswerCounts[2], AnswerCounts[3], AnswerCounts[4]);
+	Detail += TEXT("deaths_by_attack:");
+	for (const TPair<FName, int32>& Pair : DeathsByAttack)
+	{
+		Detail += FString::Printf(TEXT(" %s=%d"), *Pair.Key.ToString(), Pair.Value);
+	}
+	Detail += TEXT("\nattack_seconds:");
+	for (TActorIterator<ADuelBossCharacter> It(GetWorld()); It; ++It)
+	{
+		for (const TPair<FName, float>& Pair : It->GetAttackSeconds())
+		{
+			Detail += FString::Printf(TEXT(" %s=%.1f"), *Pair.Key.ToString(), Pair.Value);
+		}
+	}
+	Detail += TEXT("\n");
+	FFileHelper::SaveStringToFile(Detail, *(FPaths::ProjectSavedDir() / TEXT("Telemetry") / FString::Printf(TEXT("%s_detail.txt"), *Profile.Name.ToString())));
 
 	// One summary per run.
 	Profile.Name = NAME_None;

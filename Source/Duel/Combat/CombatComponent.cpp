@@ -125,7 +125,7 @@ UAnimInstance* UCombatComponent::GetAnimInstance() const
 	return (Character && Character->GetMesh()) ? Character->GetMesh()->GetAnimInstance() : nullptr;
 }
 
-void UCombatComponent::PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame)
+void UCombatComponent::PlayReaction(UAnimMontage* Montage)
 {
 	UAnimInstance* Anim = GetAnimInstance();
 	if (!Montage || !Anim || CurrentAction)
@@ -133,31 +133,11 @@ void UCombatComponent::PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame)
 		return;
 	}
 	Anim->Montage_Play(Montage);
-	if (bHoldFirstFrame)
-	{
-		Anim->Montage_Pause(Montage);
-		// A held pose may be cut from a clip with root motion. While it is up it must not
-		// count as root motion, or the movement component would pin the capsule in place.
-		if (FAnimMontageInstance* Instance = Anim->GetActiveInstanceForMontage(Montage))
-		{
-			Instance->PushDisableRootMotion();
-		}
-	}
 }
 
 void UCombatComponent::SetGuarding(bool bGuarding)
 {
-	if (bGuarding != bGuardHeld)
-	{
-		if (bGuarding)
-		{
-			PlayReaction(GetData().GuardMontage, true);
-		}
-		else if (UAnimInstance* Anim = GetAnimInstance())
-		{
-			Anim->Montage_Stop(0.15f, GetData().GuardMontage);
-		}
-	}
+	// The guard's look (raise, hold, lower) is the base layer's: UDuelAnimInstance reads IsGuardHeld().
 	bGuardHeld = bGuarding;
 	bGuardLingers = bGuardLingers && bGuarding;
 	if (bGuarding)
@@ -369,6 +349,10 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	{
 		PlayReaction(D.DeflectMontage);
 	}
+	else if (Result.Outcome == EHitOutcome::Guard && !IsPostureBroken())
+	{
+		PlayReaction(D.GuardHitMontage);
+	}
 
 	if (DuelDebug::GodMode())
 	{
@@ -566,10 +550,11 @@ void UCombatComponent::TickComponent(float DeltaTime, ELevelTick TickType, FActo
 		SetGuarding(bGuardInputDown);
 	}
 
-	if (bGuardInputDown && !bGuardHeld && !CurrentAction && !IsAirborne())
+	if (bGuardInputDown && !bGuardHeld && !IsAirborne() && (!CurrentAction || StateTags.HasTagExact(DuelTags::Window_Cancel_Guard)))
 	{
-		// The button was held through a jump (or pressed in the air): the guard comes up on the
-		// ground, with no deflect window.
+		// The button was held through a jump (or pressed in the air), or through a reaction that may
+		// now be left for the guard: the guard comes up, with no deflect window.
+		CancelActionForGuard();
 		SetGuarding(true);
 	}
 

@@ -22,14 +22,18 @@ public:
 	/** Called by the player pawn: starts logging its exchanges and watches for its death. */
 	void RegisterPlayer(UCombatComponent* PlayerCombat);
 
-	/** Either fighter died: the fight restarts after RestartDelay. */
-	void NotifyFightOver();
+	/** Either fighter died: the fight restarts after RestartDelay, or after VictoryDelay when the player won. */
+	void NotifyFightOver(bool bPlayerWon = false);
 
 	/** Resets every fighter in the world to its spawn state. */
 	void RestartFight();
 
 	UPROPERTY(EditDefaultsOnly, Category = "Duel", meta = (ClampMin = 0, Units = "s"))
 	float RestartDelay = 1.5f;
+
+	/** A won fight is left on screen a little longer before it starts again. */
+	UPROPERTY(EditDefaultsOnly, Category = "Duel", meta = (ClampMin = 0, Units = "s"))
+	float VictoryDelay = 3.f;
 
 protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;

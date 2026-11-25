@@ -10,8 +10,54 @@ class UAnimInstance;
 class UAnimMontage;
 class UCurveFloat;
 class UMaterialInterface;
+class UNiagaraSystem;
+class USoundBase;
 class USkeletalMesh;
 class UStaticMesh;
+
+/** When and how often an AI may start one of its attacks (CombatDesign 9.4). */
+USTRUCT(BlueprintType)
+struct FBossAttackRule
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	TObjectPtr<UActionData> Action;
+
+	/** Centre-to-centre distance to the target at which the attack may start. */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (Units = "cm"))
+	float MinRange = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (Units = "cm"))
+	float MaxRange = 400.f;
+
+	/** The target must be within this angle of where the body faces. */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (Units = "deg"))
+	float MaxAngle = 60.f;
+
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0))
+	float Weight = 1.f;
+
+	/** 0: both phases; 1 or 2: that phase only. */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, ClampMax = 2))
+	int32 Phase = 0;
+
+	/** Allowed in the opening seconds of a fight, when only simple attacks with long wind-ups come. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	bool bOpening = false;
+
+	/** Covers distance fast: the answer to a player who heals or backs off. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	bool bCloser = false;
+
+	/** Hurts a raised guard: the answer to a player who never lowers it. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	bool bGuardBreaker = false;
+
+	/** Wind-up long or delayed: the answer to presses and dodges thrown out of habit. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	bool bDelayed = false;
+};
 
 /**
  * Per-character combat numbers. Class defaults are the player's starting values from
@@ -51,24 +97,9 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon", meta = (ClampMin = 0.1))
 	float WeaponScale = 1.f;
 
-	/** Upper-body pose held whenever no other montage plays: sword at the ready. */
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	TObjectPtr<UAnimMontage> StanceMontage;
-
-	/** The bones the procedural flick and recoil turn, parents first (UDuelReactionComponent). */
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	TArray<FReactionBone> ReactionBones;
-
-	/**
-	 * The bone that turns to lay this fighter's blade on the blade it stops (the shoulder of a
-	 * one-handed grip, the upper spine of a two-handed one). Must be one of ReactionBones.
-	 */
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	FName BladeMeetBone;
-
-	/** The most BladeMeetBone may turn: an arm reaches further round than a torso. */
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions", meta = (ClampMin = 0, ClampMax = 180, Units = "deg"))
-	float BladeMeetMaxDegrees = 140.f;
+	/** The pack's locomotion and guard clips, in the order the pack chains them (UDuelAnimInstance). */
+	UPROPERTY(EditAnywhere, Category = "Body|Animation")
+	FFighterAnimSet AnimSet;
 
 	/** Played when this fighter is thrown back: its last blow was deflected. */
 	UPROPERTY(EditAnywhere, Category = "Reactions")
@@ -81,6 +112,31 @@ public:
 	/** The attacks an AI picks from. Empty for the player. */
 	UPROPERTY(EditAnywhere, Category = "Actions")
 	TArray<TObjectPtr<UActionData>> AttackSet;
+
+	/** How an AI picks from its attacks. Empty: any of AttackSet, never the same twice. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TArray<FBossAttackRule> AttackRules;
+
+	/**
+	 * The answer to a perilous thrust (CombatDesign 2.6): a dodge into it turns into this action,
+	 * the pack's "parry and counter". Its first frames are invulnerable and its blow staggers.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TObjectPtr<UActionData> CounterAction;
+
+	/** Played on this fighter while a perilous attack winds up: the red glow on the blade. */
+	UPROPERTY(EditAnywhere, Category = "Feedback")
+	TObjectPtr<UMaterialInterface> PerilousOverlay;
+
+	UPROPERTY(EditAnywhere, Category = "Feedback")
+	TObjectPtr<USoundBase> PerilousSound;
+
+	/** Heal: no clip in the pack, so the heal shows by sound and light only (DECISIONS, D49). */
+	UPROPERTY(EditAnywhere, Category = "Feedback")
+	TObjectPtr<USoundBase> HealSound;
+
+	UPROPERTY(EditAnywhere, Category = "Feedback")
+	TObjectPtr<UNiagaraSystem> HealEffect;
 
 	/** Sockets (or bones) along the blade, used by the weapon trace. */
 	UPROPERTY(EditAnywhere, Category = "Body|Weapon")
@@ -97,9 +153,16 @@ public:
 
 	// --- Poses and reactions that are not actions: they never lock input. ---
 
-	/** Held on its first frame while guarding. */
+	/** Played when a blow lands on this fighter's guard: the pack's "hit on block" clip. */
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	TObjectPtr<UAnimMontage> GuardMontage;
+	TObjectPtr<UAnimMontage> GuardHitMontage;
+
+	/** Played when this fighter dies, and when it loses a life to a deathblow and gets up for the next one. */
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> DeathMontage;
+
+	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
+	TObjectPtr<UAnimMontage> LifeLostMontage;
 
 	/** Played on a perfect or late deflect. */
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
@@ -108,13 +171,6 @@ public:
 	/** Played when a hit lands. */
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
 	TObjectPtr<UAnimMontage> HitReactMontage;
-
-	/** Take-off and landing of a jump. The time in the air is a looping pose in the Anim Blueprint. */
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	TObjectPtr<UAnimMontage> JumpStartMontage;
-
-	UPROPERTY(EditAnywhere, Category = "Body|Reactions")
-	TObjectPtr<UAnimMontage> JumpLandMontage;
 
 	/** Played when this fighter's posture breaks. */
 	UPROPERTY(EditAnywhere, Category = "Body|Reactions")

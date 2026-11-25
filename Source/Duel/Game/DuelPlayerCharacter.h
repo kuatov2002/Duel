@@ -31,14 +31,13 @@ public:
 	/** The locked target, or without a lock the nearest fighter in a cone around where the player steers. */
 	virtual AActor* GetAttackTarget() const override;
 
-	virtual void Landed(const FHitResult& Hit) override;
+	virtual bool IsMovingFree() const override;
 
 protected:
 	virtual void BeginPlay() override;
 	virtual UCombatantData* LoadDefaultData() const override;
 	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) override;
 	virtual void PawnClientRestart() override;
-	virtual void OnJumped_Implementation() override;
 
 private:
 	void Move(const FInputActionValue& Value);
@@ -57,9 +56,11 @@ private:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UCameraComponent> Camera;
 
+	/** A dodge pressed into a perilous thrust becomes the counter (CombatDesign 2.6). True if it did. */
+	bool TryCounter();
+	void HandleActionStarted(const class UActionData* Action);
+
 	FTransform SpawnTransform;
-	/** Game time until which the stick is ignored after touching down. */
-	double LandingLockUntil = 0.0;
 	float BaseFieldOfView = 90.f;
 	/** The stick as a world direction; zero when it is at rest. */
 	FVector MoveWorld = FVector::ZeroVector;

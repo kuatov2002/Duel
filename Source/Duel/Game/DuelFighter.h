@@ -9,7 +9,6 @@ class UCombatComponent;
 class UMotionWarpingComponent;
 class UCombatantData;
 class UContactFeedbackComponent;
-class UDuelReactionComponent;
 class UStaticMeshComponent;
 class UWeaponTraceComponent;
 
@@ -29,12 +28,19 @@ public:
 	UCombatComponent* GetCombat() const { return Combat; }
 	UWeaponTraceComponent* GetWeaponTrace() const { return WeaponTrace; }
 	UStaticMeshComponent* GetWeaponMesh() const { return WeaponMesh; }
-	UDuelReactionComponent* GetReaction() const { return Reaction; }
 
 	virtual void Tick(float DeltaTime) override;
+	/** The landing clip stands still: the capsule stops with it instead of sliding on. */
+	virtual void Landed(const FHitResult& Hit) override;
 
 	/** Who an attack started now would be aimed at, or null: the fighter then strikes where it faces. */
 	virtual AActor* GetAttackTarget() const { return nullptr; }
+
+	/**
+	 * True: the body turns to where it goes and runs forward. False: it faces its opponent and
+	 * strafes. Picks which of the pack's locomotion chains plays (UDuelAnimInstance).
+	 */
+	virtual bool IsMovingFree() const { return false; }
 
 protected:
 	virtual void BeginPlay() override;
@@ -63,16 +69,14 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UMotionWarpingComponent> MotionWarping;
 
-	/** Flick, recoil and being thrown back, added on top of the animation. */
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UDuelReactionComponent> Reaction;
-
 	/** Sparks, sound, shake and rumble of every contact this fighter is part of. */
 	UPROPERTY(VisibleAnywhere, Category = "Components")
 	TObjectPtr<UContactFeedbackComponent> ContactFeedback;
 
 private:
 	void AimAttack(const UActionData* Action);
-	/** Each guard press flicks the sword to the other side (REFERENCE_SPEC, A). */
-	float NextFlickSide = 1.f;
+	/** Plays one of the data's whole-body montages outside the action system (death, losing a life). */
+	void PlayBodyMontage(class UAnimMontage* Montage);
+	FTimerHandle DeathblowTimer;
+	bool bDeathblowReactionPending = false;
 };

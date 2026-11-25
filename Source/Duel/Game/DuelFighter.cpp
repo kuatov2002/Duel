@@ -14,9 +14,10 @@
 #include "Duel.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/StaticMesh.h"
-#include "Game/DuelReactionComponent.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Materials/MaterialInterface.h"
 #include "MotionWarpingComponent.h"
+#include "TimerManager.h"
 
 namespace
 {
@@ -49,7 +50,6 @@ ADuelFighter::ADuelFighter()
 	WeaponMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
 	MotionWarping = CreateDefaultSubobject<UMotionWarpingComponent>(TEXT("MotionWarping"));
-	Reaction = CreateDefaultSubobject<UDuelReactionComponent>(TEXT("Reaction"));
 	ContactFeedback = CreateDefaultSubobject<UContactFeedbackComponent>(TEXT("ContactFeedback"));
 }
 
@@ -91,11 +91,50 @@ void ADuelFighter::BeginPlay()
 	Super::BeginPlay();
 
 	Combat->OnActionStarted.AddUObject(this, &ADuelFighter::AimAttack);
-	Combat->OnGuardPressed.AddWeakLambda(this, [this]()
+	// Dying and losing a life are not actions: they end everything and lock nothing. A deathblow's
+	// victim falls when the blade reaches it, not when the executioner starts to move.
+	Combat->OnContact.AddWeakLambda(this, [this](const FDeflectEvent& Event)
 	{
-		Reaction->AddFlick(NextFlickSide);
-		NextFlickSide = -NextFlickSide;
+		if (Event.Moment != TEXT("Deathblow") || Event.Defender != this)
+		{
+			return;
+		}
+		const ADuelFighter* By = Cast<ADuelFighter>(Event.Attacker.Get());
+		const UActionData* Blow = By ? By->GetCombat()->GetData().DeathblowAction.Get() : nullptr;
+		const float Delay = Blow ? Blow->ImpactTime / FMath::Max(Blow->PlayRate, 0.01f) : 0.f;
+		bDeathblowReactionPending = true;
+		GetWorldTimerManager().SetTimer(DeathblowTimer, FTimerDelegate::CreateWeakLambda(this, [this]()
+		{
+			bDeathblowReactionPending = false;
+			PlayBodyMontage(Combat->IsDead() ? Combat->GetData().DeathMontage : Combat->GetData().LifeLostMontage);
+		}), FMath::Max(Delay, 0.01f), false);
 	});
+	Combat->OnDied.AddWeakLambda(this, [this]()
+	{
+		if (!bDeathblowReactionPending)
+		{
+			PlayBodyMontage(Combat->GetData().DeathMontage);
+		}
+	});
+	Combat->OnReset.AddWeakLambda(this, [this]()
+	{
+		bDeathblowReactionPending = false;
+		GetWorldTimerManager().ClearTimer(DeathblowTimer);
+		if (UAnimInstance* Anim = GetMesh()->GetAnimInstance())
+		{
+			Anim->StopAllMontages(0.f);
+		}
+	});
+}
+
+void ADuelFighter::PlayBodyMontage(UAnimMontage* Montage)
+{
+	UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	if (Anim && Montage)
+	{
+		Anim->StopAllMontages(0.1f);
+		Anim->Montage_Play(Montage);
+	}
 }
 
 void ADuelFighter::TurnTowards(const FVector& Direction, float DegreesPerSecond, float DeltaTime)
@@ -149,14 +188,10 @@ void ADuelFighter::AimAttack(const UActionData* Action)
 void ADuelFighter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+}
 
-	// The ready stance: sword held up on the upper body whenever nothing else plays there, so
-	// every attack starts from the pose its clip was authored from.
-	// shortcut: held as a paused montage in the upper-body slot instead of a layer in the Anim
-	// Blueprint graph; move it into the graph when the graph gets an editor pass.
-	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
-	if (Anim && !Anim->GetCurrentActiveMontage() && !Combat->IsDead())
-	{
-		Combat->PlayReaction(Combat->GetData().StanceMontage, true);
-	}
+void ADuelFighter::Landed(const FHitResult& Hit)
+{
+	Super::Landed(Hit);
+	GetCharacterMovement()->Velocity *= FVector(0.f, 0.f, 1.f);
 }

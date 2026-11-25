@@ -54,6 +54,10 @@
 		{
 			"Name": "Cascade",
 			"Enabled": true
+		},
+		{
+			"Name": "BlendStack",
+			"Enabled": true
 		}
 	]
 }

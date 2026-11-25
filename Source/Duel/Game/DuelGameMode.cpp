@@ -1,4 +1,5 @@
 #include "Game/DuelGameMode.h"
+#include "Game/DuelMenu.h"
 #include "Bot/PlayerBotController.h"
 #include "Combat/CombatComponent.h"
 #include "Game/DuelDebugHUD.h"
@@ -23,7 +24,7 @@ void ADuelGameMode::InitGame(const FString& MapName, const FString& Options, FSt
 	FBotProfile Unused;
 	PlayerControllerClass = APlayerBotController::GetRequestedProfile(Unused)
 		? APlayerBotController::StaticClass()
-		: APlayerController::StaticClass();
+		: ADuelPlayerController::StaticClass();
 	Super::InitGame(MapName, Options, ErrorMessage);
 }
 
@@ -52,7 +53,7 @@ void ADuelGameMode::RegisterPlayer(UCombatComponent* PlayerCombat)
 	LoggedCombat = PlayerCombat;
 	PlayerCombat->OnHitResolved.AddWeakLambda(this, [this](const FHitResolution& Resolution) { LogExchange(TEXT("hit"), Resolution); });
 	PlayerCombat->OnExchangeAmended.AddWeakLambda(this, [this](const FHitResolution& Resolution) { LogExchange(TEXT("late_press"), Resolution); });
-	PlayerCombat->OnDied.AddUObject(this, &ADuelGameMode::NotifyFightOver);
+	PlayerCombat->OnDied.AddWeakLambda(this, [this]() { NotifyFightOver(false); });
 }
 
 void ADuelGameMode::LogExchange(const TCHAR* Event, const FHitResolution& Resolution)
@@ -79,11 +80,11 @@ void ADuelGameMode::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	Super::EndPlay(EndPlayReason);
 }
 
-void ADuelGameMode::NotifyFightOver()
+void ADuelGameMode::NotifyFightOver(bool bPlayerWon)
 {
 	// Also a save point: a crash later in the session loses nothing recorded so far.
 	WriteExchangeLog();
-	GetWorldTimerManager().SetTimer(RestartTimer, this, &ADuelGameMode::RestartFight, RestartDelay, false);
+	GetWorldTimerManager().SetTimer(RestartTimer, this, &ADuelGameMode::RestartFight, bPlayerWon ? VictoryDelay : RestartDelay, false);
 }
 
 void ADuelGameMode::RestartFight()

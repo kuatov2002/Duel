@@ -22,7 +22,8 @@ public class Duel : ModuleRules
 			"StateTreeModule",
 			"GameplayStateTreeModule",
 			"UMG",
-			"Slate"
+			"Slate",
+			"BlendStack"
 		});
 
 		PublicIncludePaths.Add("Duel");

@@ -6,7 +6,7 @@
 #include "Combat/DuelHitCameraShake.h"
 #include "Combat/OutcomeFlash.h"
 #include "Components/SkeletalMeshComponent.h"
-#include "Game/DuelReactionComponent.h"
+#include "Combat/ActionData.h"
 #include "Game/FeelCapture.h"
 #include "GameFramework/Character.h"
 #include "GameFramework/PlayerController.h"
@@ -30,42 +30,10 @@ void UContactFeedbackComponent::HandleContact(const FDeflectEvent& Event)
 {
 	if (Event.Defender == GetOwner())
 	{
-		float Gap = -1.f;
-		const FVector Location = StageContact(Event, Gap);
-		Present(Event, Location, Gap);
+		// Where the weapon touched, from the trace: on the blade, the body or the floor of a guard.
+		Present(Event, Event.ContactPoint, -1.f);
 	}
 	React(Event);
-}
-
-FVector UContactFeedbackComponent::StageContact(const FDeflectEvent& Event, float& OutGap) const
-{
-	OutGap = -1.f;
-	UDuelReactionComponent* Attacker = Event.Attacker.IsValid() ? Event.Attacker->FindComponentByClass<UDuelReactionComponent>() : nullptr;
-	UDuelReactionComponent* Defender = GetOwner()->FindComponentByClass<UDuelReactionComponent>();
-	if (!Event.Moment.IsNone() || !Attacker)
-	{
-		return Event.ContactPoint;
-	}
-	// The hitstop that follows shows the blow where it landed, not where the frame ended.
-	Attacker->HoldAtMontageTime(Event.AttackerMontageTime);
-
-	const bool bBladeOnBlade = Event.Grade == EHitOutcome::PerfectDeflect || Event.Grade == EHitOutcome::LateDeflect || Event.Grade == EHitOutcome::Guard;
-	FVector Base;
-	FVector Tip;
-	FVector Point = Event.ContactPoint;
-	if (bBladeOnBlade && Defender && Attacker->GetBlade(Base, Tip))
-	{
-		// Steel on steel: the blades are brought together, and the sparks belong where they touch.
-		Defender->MeetBlade(Base, Tip, Point, OutGap);
-		if (OutGap > 2.f && Defender->GetBlade(Base, Tip))
-		{
-			// The defender's blade cannot reach: the trace reports a blow where it would touch
-			// the body, past where a block stops it. So the attacker's blade is brought back
-			// onto the block instead. Poses only: nobody's timing changes.
-			Attacker->MeetBlade(Base, Tip, Point, OutGap);
-		}
-	}
-	return Point;
 }
 
 void UContactFeedbackComponent::Present(const FDeflectEvent& Event, const FVector& Location, float Gap)
@@ -116,46 +84,23 @@ void UContactFeedbackComponent::Present(const FDeflectEvent& Event, const FVecto
 
 void UContactFeedbackComponent::React(const FDeflectEvent& Event)
 {
-	UDuelReactionComponent* Reaction = GetOwner()->FindComponentByClass<UDuelReactionComponent>();
-	if (!Reaction || !Event.Moment.IsNone())
+	// Every reaction is a clip of this fighter's own pack (DECISIONS, D47). The defender's clips
+	// (deflect, hit on the guard, flinch, posture break) are started by the combat component as it
+	// resolves the blow; what is left here is the attacker thrown back when its blow is deflected.
+	UCombatComponent* Combat = GetOwner()->FindComponentByClass<UCombatComponent>();
+	if (!Combat || !Event.Moment.IsNone() || Event.Attacker != GetOwner())
 	{
 		return;
 	}
-	const bool bAttacker = Event.Attacker == GetOwner();
 	const bool bPerfect = Event.Grade == EHitOutcome::PerfectDeflect;
 	const bool bDeflected = bPerfect || Event.Grade == EHitOutcome::LateDeflect;
-	// Back the way the blade came; if the detector did not say, straight back from the defender.
-	const FVector Back = !Event.AttackerTipVelocity.IsNearlyZero() ? -Event.AttackerTipVelocity.GetSafeNormal()
-		: Event.Attacker.IsValid() && Event.Defender.IsValid() ? (Event.Attacker->GetActorLocation() - Event.Defender->GetActorLocation()).GetSafeNormal() : FVector::ZeroVector;
-
-	if (bAttacker && bDeflected)
+	// The last blow of a series deflected, or any blow the defender turned away by rule, ends the
+	// attacker's turn (REFERENCE_SPEC, C and E). Blows in the middle of a series go on.
+	if (bDeflected && (Event.bAutoDeflected || Event.bLastOfSeries) && !Combat->IsDead() && !Combat->IsPostureBroken())
 	{
-		// Every deflect knocks the attacker's weapon back; the series goes on unless this was its last blow.
-		Reaction->AddRecoil(Back, bPerfect ? 1.f : 0.6f);
-		if (Event.bAutoDeflected || (bPerfect && Event.bLastOfSeries))
+		if (const UActionData* Repelled = Combat->GetData().RepelledAction)
 		{
-			Reaction->PlayRepelled(0.5f);
+			Combat->StartAction(Repelled);
 		}
-	}
-	else if (bAttacker && Event.Grade == EHitOutcome::Guard && Event.bGuardBouncesBlade)
-	{
-		// A blow into the boss's block bounces off; into the player's plain block it does not (DECISIONS, D26).
-		Reaction->AddRecoil(Back, 0.8f);
-	}
-	else if (!bAttacker && Event.bAutoDeflected)
-	{
-		// The boss deflecting by rule has to be seen doing it.
-		Reaction->AddFlick(NextFlickSide, 1.4f);
-		NextFlickSide = -NextFlickSide;
-	}
-	else if (!bAttacker && Event.Grade == EHitOutcome::Guard)
-	{
-		// A blocked blow pushes the guard in a little.
-		Reaction->AddRecoil(-Back, 0.4f);
-	}
-	else if (!bAttacker && Event.Grade == EHitOutcome::Hit)
-	{
-		// A blow that lands is seen to land even when it does not stagger (super armor).
-		Reaction->AddRecoil(-Back, 1.f);
 	}
 }

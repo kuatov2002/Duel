@@ -5,6 +5,7 @@
 #include "Particles/ParticleSystem.h"
 #include "Combat/ActionData.h"
 #include "Engine/SkeletalMesh.h"
+#include "Animation/AnimSequenceBase.h"
 
 UCombatantData::UCombatantData()
 {
@@ -34,4 +35,16 @@ UCombatantData::UCombatantData()
 	DeathblowFeedback.FlashColor = FLinearColor::White;
 	// Bigger than any other flash, but small enough that both fighters stay visible through it.
 	DeathblowFeedback.FlashSize = 110.f;
+}
+
+UAnimSequenceBase* FDirectionalClips::Pick(float DirectionDegrees) const
+{
+	if (Clips.Num() == 0)
+	{
+		return nullptr;
+	}
+	// Nearest of N evenly spaced directions, clockwise from ahead.
+	const float Step = 360.f / Clips.Num();
+	const int32 Index = FMath::RoundToInt(FMath::Fmod(DirectionDegrees + 360.f, 360.f) / Step) % Clips.Num();
+	return Clips[Index];
 }

@@ -74,7 +74,7 @@ bool FAttackMontageWindowsTest::RunTest(const FString& Parameters)
 	TMap<FGameplayTag, FTagSpan> Spans;
 	float ActionEnd = -1.f;
 	bool bGuardCancelDuringActive = false;
-	for (float Time = Frame; Time < 1.f; Time += Frame)
+	for (float Time = Frame; Time < 4.f; Time += Frame)
 	{
 		World.Tick(Frame);
 		if (!Combat->IsActionActive())
@@ -99,7 +99,8 @@ bool FAttackMontageWindowsTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("guard cancel is open from the first frame"), Spans.FindOrAdd(DuelTags::Window_Cancel_Guard).First, Frame, Tolerance);
 	TestEqual(TEXT("buffer opens with the active frames"), Spans.FindOrAdd(DuelTags::Window_BufferOpen).First, Startup, Tolerance);
 	TestEqual(TEXT("jump cancel opens after the active frames"), Spans.FindOrAdd(DuelTags::Window_Cancel_Jump).First, HitEnd, Tolerance);
-	TestEqual(TEXT("combo window opens early in the recovery"), Spans.FindOrAdd(DuelTags::Window_Combo).First, HitEnd + 0.08f, Tolerance);
+	// The combo window sits on the pack's own cut to the next step, somewhere in the recovery (DECISIONS, D47).
+	TestTrue(TEXT("combo window opens in the recovery"), Spans.FindOrAdd(DuelTags::Window_Combo).First > HitEnd);
 	TestEqual(TEXT("heal cancel opens halfway through the recovery"), Spans.FindOrAdd(DuelTags::Window_Cancel_Heal).First, HitEnd + (Length - HitEnd) * 0.5f, Tolerance);
 	// The action is over when the montage starts to blend out.
 	TestEqual(TEXT("the attack lasts as long as its montage, less the blend-out"), ActionEnd, Length - Montage->BlendOut.GetBlendTime(), 0.02f);

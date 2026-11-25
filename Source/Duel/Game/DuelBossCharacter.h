@@ -6,15 +6,18 @@
 #include "DuelBossCharacter.generated.h"
 
 class UActionData;
+class UCombatComponent;
+struct FBossAttackRule;
 struct FHitResolution;
 
 /**
- * The boss: the same fighter as the player (same skeleton, same combat component, same weapon
- * trace), built from its own data asset: bigger, another colour, a two-handed sword.
+ * The boss: the same fighter as the player (same skeleton, combat component and weapon trace),
+ * built from its own data asset: bigger, another colour, its own pack.
  *
- * Its brain is a loop, not a tree: stand on guard facing the opponent, walk in if it is far,
- * and when the pause runs out start one attack of the data asset's AttackSet. Everything about
- * an attack (wind-up, blows, tracking, super armor, recovery) is in the attack's montage.
+ * Its brain is a loop, not a tree (DECISIONS, D36 and D50): face the opponent, close the
+ * distance or circle it, guard while standing, and when the pause runs out pick an attack by the
+ * data's rules (range, angle, phase, opening, no repeats) with the player's habits weighed in.
+ * Everything about an attack itself (wind-up, blows, tracking, super armor, recovery) is in its montage.
  */
 UCLASS()
 class DUEL_API ADuelBossCharacter : public ADuelFighter, public IBossTelegraphSource
@@ -31,32 +34,50 @@ public:
 	AActor* FindTarget() const;
 	virtual AActor* GetAttackTarget() const override { return FindTarget(); }
 
-	/** Degrees per second the boss turns to its target when no action says otherwise. */
+	/** A perilous thrust is on its way and its blow has not landed yet: a dodge into it now is a counter. */
+	bool IsThrustIncoming() const;
+
+	/** 1, or 2 after the first deathblow. */
+	int32 GetPhase() const { return Phase; }
+
+	/** Seconds spent in each attack (by attack id) since the start: how much of the fight each series takes. */
+	const TMap<FName, float>& GetAttackSeconds() const { return AttackSeconds; }
+
 	UPROPERTY(EditAnywhere, Category = "Boss")
 	float IdleTurnRate = 360.f;
 
-	/** Pause between attacks is picked from this range (CombatDesign 9.4). */
+	/** Pause between attacks (CombatDesign 9.4); phase 2 is shorter. */
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
-	float IdleTimeMin = 0.6f;
+	float IdleTimeMin = 0.7f;
 
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
-	float IdleTimeMax = 1.5f;
+	float IdleTimeMax = 1.6f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, ClampMax = 1))
+	float Phase2PauseScale = 0.7f;
 
 	/** Pause before the answer to a blow the boss deflected by rule, and before punishing a broken guard. */
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
 	float CounterDelay = 0.15f;
 
-	/** An attack starts from this far or closer (centre to centre); from further away the boss walks in. */
+	/** The first seconds of a fight: only the attacks marked for the opening (simple, long wind-ups). */
+	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
+	float OpeningSeconds = 40.f;
+
+	/** Beyond this the boss closes in; inside it the boss circles and guards. Centre to centre. */
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "cm"))
-	float AttackDistance = 380.f;
+	float EngageDistance = 420.f;
 
-	/** The pace of the walk clip at this body's size: any other speed would slide the feet. */
-	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "cm/s"))
-	float WalkSpeed = 360.f;
-
-	/** The boss starts no attacks of its own and only answers a blow it deflected: for captures and tests of the player's blows (-BossPassive). */
+	/** The boss starts no attacks of its own and only answers a blow it deflected (-BossPassive). */
 	UPROPERTY(EditAnywhere, Category = "Boss")
 	bool bPassive = false;
+
+	/** The player's counter to a thrust, by attack id, and how much posture it takes (CombatDesign 2.6). */
+	UPROPERTY(EditAnywhere, Category = "Boss")
+	FName CounterAttackId = TEXT("Counter");
+
+	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0))
+	float CounterPosture = 30.f;
 
 	/** 0 = different every run. -BotSeed on the command line overrides it. */
 	UPROPERTY(EditAnywhere, Category = "Boss")
@@ -67,28 +88,45 @@ protected:
 	virtual UCombatantData* LoadDefaultData() const override;
 
 private:
-	const UActionData* PickAttack();
+	const UActionData* PickAttack(float Distance, float Angle);
 	void StartAttack(const UActionData* Attack);
 	void HandleHitTaken(const FHitResolution& Resolution);
 	void RestartPause();
-
-	/** A plain shape on the shoulder: the boss must read as the boss in silhouette alone. */
-	UPROPERTY(VisibleAnywhere, Category = "Components")
-	TObjectPtr<UStaticMeshComponent> Pauldron;
+	void WatchTarget(UCombatComponent* TargetCombat);
+	void SetPerilousSignal(bool bOn);
+	const FBossAttackRule* FindRule(const UActionData* Action) const;
 
 	FTransform SpawnTransform;
 	FRandomStream Random;
 
-	/** Seconds left of the pause before the next attack. */
 	float PauseLeft = 0.f;
 	bool bWasActing = false;
 	bool bTargetWasBroken = false;
-	/** The boss deflected by rule and owes an answer. */
 	bool bCounterPending = false;
 	int32 AttackSerial = 0;
-	int32 LastAttackIndex = INDEX_NONE;
+	int32 Phase = 1;
+	double FightStartTime = 0.0;
 
-	/** The blows of the attack in progress, in montage seconds: when each lands and when its damage window closes. */
+	/** Last attacks started, newest last: no repeats, and the same series not three times in a few. */
+	TArray<const UActionData*, TInlineAllocator<4>> RecentAttacks;
+
+	/** Circling: which way (+1 right, -1 left) and until when. */
+	float StrafeSide = 1.f;
+	double StrafeUntil = 0.0;
+	double NextStrafeDecision = 0.0;
+
+	// --- The player's habits, read off its combat component (CombatDesign 9.4, "punishing habits").
+	TWeakObjectPtr<UCombatComponent> WatchedTarget;
+	TArray<double> GuardPressTimes;
+	TArray<double> TargetAttackTimes;
+	TArray<double> TargetDodgeTimes;
+	double TargetGuardSince = -1.0;
+	bool bTargetHealing = false;
+
+	/** The blows of the attack in progress, in montage seconds. */
 	TArray<float, TInlineAllocator<4>> StrikeTimes;
 	TArray<float, TInlineAllocator<4>> StrikeEnds;
+	double PerilousSignalUntil = 0.0;
+
+	TMap<FName, float> AttackSeconds;
 };

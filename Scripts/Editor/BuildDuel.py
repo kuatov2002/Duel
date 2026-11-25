@@ -1,0 +1,528 @@
+"""Builds every action, montage and both fighters' data from their own packs (DECISIONS, D45-D50).
+
+Run in the editor through the MCP Python tool, after RetargetPacks.py and BuildFighters.py:
+    g = {'unreal': unreal}; exec(open(r'<repo>/Scripts/Editor/BuildDuel.py', encoding='utf-8').read(), g); g['result']
+
+Rules this script keeps (the task, section 0):
+  - the player plays only clips of Sword_Animations, the boss only clips of GreatSword;
+  - no frozen frames and no poses cut out of attacks: every montage plays whole clips, or the
+    segments the pack's author joined into combos himself (GreatSword's Combo_Sample montages);
+  - the wind-up is never cut; a clip's rate is changed by at most x1.25;
+  - the timing windows are placed on the clips as they are: each damage window sits on the
+    fastest moment of the blade tip, measured from the clip.
+Montages and actions are regenerated on every run: this script is their source of truth.
+"""
+import unreal
+
+eal = unreal.EditorAssetLibrary
+al = unreal.AnimationLibrary
+ape = unreal.AnimPoseExtensions
+tools = unreal.AssetToolsHelpers.get_asset_tools()
+OPT = unreal.AnimPoseEvaluationOptions()
+WORLD = unreal.AnimPoseSpaces.WORLD
+
+P = '/Game/Duel/Anims/Player/'
+B = '/Game/Duel/Anims/Boss/'
+OUT = '/Game/Duel/Actions'
+CHARS = '/Game/Duel/Characters/'
+MANNY = '/Game/Characters/Mannequins/Meshes/SKM_Manny_Simple'
+ANIM_CLASS = '/Game/Duel/Characters/ABP_Fighter.ABP_Fighter_C'
+END = 99.0
+ACTIVE = 4 / 60.0          # damage window: four frames around the fastest moment of the tip
+PLAYER_LOCK = 0.12         # REFERENCE_SPEC, H: free turning stops this long before the blow
+BOSS_LOCK = 0.15           # CombatDesign 9.3
+PLAYER_COMBO = globals().get('PLAYER_COMBO', 3)
+report = []
+
+mesh = eal.load_asset(MANNY)
+SOCKETS = {}
+for i in range(mesh.num_sockets()):
+    s = mesh.get_socket_by_index(i)
+    SOCKETS[str(s.get_editor_property('socket_name'))] = (str(s.get_editor_property('bone_name')),
+        unreal.Transform(location=s.get_editor_property('relative_location'), rotation=s.get_editor_property('relative_rotation')))
+
+
+def tag(name):
+    t = unreal.GameplayTag()
+    t.import_text('(TagName="%s")' % name)
+    return t
+
+
+def clip(path):
+    seq = eal.load_asset(path)
+    assert seq, 'missing clip %s: run RetargetPacks.py' % path
+    return seq
+
+
+def load_or_create(path, asset_class, factory):
+    if eal.does_asset_exist(path):
+        return eal.load_asset(path)
+    folder, name = path.rsplit('/', 1)
+    return tools.create_asset(name, folder, asset_class, factory)
+
+
+def tip_speeds(seq, socket, step=1.0 / 120.0):
+    """Speed of a blade socket relative to the root (travel does not count), per step."""
+    bone, rel = SOCKETS[socket]
+    n = int(seq.get_play_length() / step)
+    pts = []
+    for i in range(n + 1):
+        pose = ape.get_anim_pose_at_time(seq, i * step, OPT)
+        tip = ape.get_bone_pose(pose, bone, WORLD).transform_location(rel.translation)
+        pts.append(ape.get_bone_pose(pose, 'root', WORLD).inverse_transform_location(tip))
+    return [(pts[i + 1] - pts[i]).length() / step for i in range(n)], step
+
+
+def blows(seq, socket, share=0.45, separation=0.3, after=0.1, floor=2500.0):
+    """Clip times of the blows: local maxima of tip speed above `share` of the clip's top speed
+    and above `floor` cm/s (a weapon carried or dragged is not a blow), at least `separation`
+    apart, not in the first `after` seconds (a blend from the stance)."""
+    speeds, step = tip_speeds(seq, socket)
+    top = max(speeds[int(after / step):]) if len(speeds) > after / step else max(speeds)
+    found = []
+    for i in range(1, len(speeds) - 1):
+        t = (i + 0.5) * step
+        if t < after or speeds[i] < max(share * top, floor) or speeds[i] < speeds[i - 1] or speeds[i] < speeds[i + 1]:
+            continue
+        if found and t - found[-1][0] < separation:
+            if speeds[i] > found[-1][1]:
+                found[-1] = (t, speeds[i])
+            continue
+        found.append((t, speeds[i]))
+    return [t for t, _ in found]
+
+
+def seam(a, b):
+    """Clip time in A whose pose is closest to the first frame of B (the author's cut for a chain), and the distance in cm."""
+    keys = ['pelvis', 'head', 'hand_r', 'hand_l', 'foot_r', 'foot_l']
+    pb = ape.get_anim_pose_at_time(b, 0.0, OPT)
+    rb = ape.get_bone_pose(pb, 'root', WORLD)
+    target = [rb.inverse_transform_location(ape.get_bone_pose(pb, k, WORLD).translation) for k in keys]
+    best, best_t, t = 1e9, 0.0, 0.0
+    while t <= a.get_play_length():
+        pa = ape.get_anim_pose_at_time(a, t, OPT)
+        ra = ape.get_bone_pose(pa, 'root', WORLD)
+        d = sum((ra.inverse_transform_location(ape.get_bone_pose(pa, k, WORLD).translation) - target[j]).length() for j, k in enumerate(keys)) / len(keys)
+        if d < best:
+            best, best_t = d, t
+        t += 1.0 / 60.0
+    return best_t, best
+
+
+def first_motion(seq, socket, cm=3.0, step=1.0 / 120.0):
+    """Clip time at which the blade tip has moved `cm` from where it starts (root taken out), one frame early."""
+    bone, rel = SOCKETS[socket]
+    start = None
+    t = 0.0
+    while t <= seq.get_play_length():
+        pose = ape.get_anim_pose_at_time(seq, t, OPT)
+        tip = ape.get_bone_pose(pose, 'root', WORLD).inverse_transform_location(ape.get_bone_pose(pose, bone, WORLD).transform_location(rel.translation))
+        start = tip if start is None else start
+        if (tip - start).length() >= cm:
+            return max(0.0, t - 1.0 / 60.0)
+        t += step
+    return 0.0
+
+
+def make_montage(name, pieces, windows, blend_in=0.08, blend_out=0.15, slot='DefaultSlot'):
+    """pieces: [(clip, [(real s, clip s), ...]), ...], real times absolute. windows: (notify class, start, end, extra)."""
+    path = '%s/AM_%s' % (OUT, name)
+    first = pieces[0][0]
+    if eal.does_asset_exist(path):
+        montage = eal.load_asset(path)
+    else:
+        factory = unreal.AnimMontageFactory()
+        factory.set_editor_property('source_animation', first)
+        factory.set_editor_property('target_skeleton', first.get_editor_property('skeleton'))
+        montage = tools.create_asset('AM_' + name, OUT, unreal.AnimMontage, factory)
+    al.remove_all_animation_notify_tracks(montage)
+    for prop, seconds in (('blend_in', blend_in), ('blend_out', blend_out)):
+        blend = montage.get_editor_property(prop)
+        blend.set_editor_property('blend_time', seconds)
+        montage.set_editor_property(prop, blend)
+    for index, (piece, knots) in enumerate(pieces):
+        unreal.MontageRetime.set_pieces(montage, piece, [unreal.Vector2D(r, c) for r, c in knots], index > 0)
+    tracks = montage.get_editor_property('slot_anim_tracks')
+    track = tracks[0]
+    track.set_editor_property('slot_name', slot)
+    tracks[0] = track
+    montage.set_editor_property('slot_anim_tracks', tracks)
+    length = montage.get_play_length()
+    counts = {}
+    for notify_class, start, end, extra in windows:
+        end = min(end, length)
+        if end <= start:
+            continue
+        label = notify_class.static_class().get_name() + ('_' + extra if isinstance(extra, str) else '')
+        counts[label] = counts.get(label, 0) + 1
+        track_name = '%s_%d' % (label, counts[label])
+        al.add_animation_notify_track(montage, track_name)
+        state = al.add_animation_notify_state_event(montage, track_name, start, end - start, notify_class)
+        if isinstance(extra, str):
+            state.set_editor_property('cancel_into', tag('Window.Cancel.' + extra))
+        elif extra is not None:
+            state.set_editor_property('rate', extra)
+    eal.save_asset(montage.get_path_name(), False)
+    return montage
+
+
+def add_warp_window(montage, end):
+    """Motion Warping may close the distance to the target in the wind-up (ADuelFighter::AimAttack)."""
+    if end <= 0.05:
+        return
+    al.add_animation_notify_track(montage, 'Warp')
+    state = al.add_animation_notify_state_event(montage, 'Warp', 0.0, end, unreal.AnimNotifyState_MotionWarping)
+    modifier = unreal.new_object(unreal.RootMotionModifier_SkewWarp, outer=state)
+    modifier.set_editor_property('warp_target_name', 'AttackTarget')
+    modifier.set_editor_property('ignore_z_axis', True)
+    modifier.set_editor_property('warp_rotation', False)
+    state.set_editor_property('root_motion_modifier', modifier)
+    eal.save_asset(montage.get_path_name(), False)
+
+
+def plain_montage(name, seq, rate=1.0, blend_in=0.08, blend_out=0.15, end=None):
+    end = seq.get_play_length() if end is None else end
+    return make_montage(name, [(seq, [(0.0, 0.0), (end / rate, end)])], [], blend_in, blend_out)
+
+
+def make_action(name, montage, state_tag, damage=0.0, play_rate=1.0, **hit):
+    path = '%s/DA_%s' % (OUT, name)
+    if eal.does_asset_exist(path):
+        action = eal.load_asset(path)
+    else:
+        factory = unreal.DataAssetFactory()
+        factory.set_editor_property('data_asset_class', unreal.ActionData)
+        action = tools.create_asset('DA_' + name, OUT, unreal.ActionData, factory)
+    action.set_editor_property('montage', montage)
+    action.set_editor_property('play_rate', play_rate)
+    action.set_editor_property('montage_start_time', 0.0)
+    action.set_editor_property('montage_end_time', 0.0)
+    action.set_editor_property('root_motion_scale', 1.0)
+    action.set_editor_property('state_tag', tag(state_tag))
+    action.set_editor_property('combo_next', None)
+    action.set_editor_property('directional_variants', [])
+    action.set_editor_property('heal_fraction', 0.0)
+    data = action.get_editor_property('hit')
+    data.set_editor_property('attack_id', name)
+    data.set_editor_property('damage', damage)
+    for key, value in (('heavy', False), ('can_guard', True), ('can_deflect', True), ('perilous_type', unreal.PerilousType.NONE)):
+        data.set_editor_property(key, hit.get(key, value))
+    action.set_editor_property('hit', data)
+    eal.save_asset(action.get_path_name(), False)
+    return action
+
+
+def straight(seq, rate=1.0, start=0.0, end=None, at=0.0):
+    """One piece: the clip from `start` to `end` at `rate`, beginning at real time `at`."""
+    end = seq.get_play_length() if end is None else end
+    return (seq, [(at, start), (at + (end - start) / rate, end)])
+
+
+# =============================================================================================
+# PLAYER: Sword_Animations
+# =============================================================================================
+def player_attack(name, seq, cut=None, damage=20.0):
+    """One step of the pack's combo, whole. The combo window sits on the author's cut to the next
+    step (where this step's pose meets the next one's first frame), so the chain is seamless."""
+    contact = blows(seq, 'SwordTip')[0]
+    hit_from, hit_to = contact - ACTIVE / 2, contact + ACTIVE / 2
+    total = seq.get_play_length()
+    recovery_heal = hit_to + (total - hit_to) * 0.5
+    windows = [
+        (unreal.ANS_HitWindow, hit_from, hit_to, None),
+        (unreal.ANS_CancelWindow, 0.0, hit_from, 'Guard'),
+        (unreal.ANS_CancelWindow, hit_to, END, 'Guard'),
+        (unreal.ANS_CancelWindow, 0.0, hit_from, 'Dodge'),
+        (unreal.ANS_CancelWindow, hit_to, END, 'Dodge'),
+        (unreal.ANS_CancelWindow, hit_to, END, 'Jump'),
+        (unreal.ANS_CancelWindow, recovery_heal, END, 'Heal'),
+        (unreal.ANS_BufferOpen, hit_from, END, None),
+        (unreal.ANS_Tracking, 0.0, hit_from - PLAYER_LOCK, 720.0),
+        (unreal.ANS_Tracking, hit_from - PLAYER_LOCK, hit_to, 90.0),
+    ]
+    if cut is not None:
+        windows.append((unreal.ANS_ComboWindow, max(hit_to + 0.02, cut - 0.03), cut + 0.15, None))
+    montage = make_montage(name, [straight(seq)], windows, blend_in=0.08, blend_out=0.2)
+    add_warp_window(montage, hit_from - PLAYER_LOCK)
+    report.append('%s: %s, blow at %.3f s, combo cut %s, %.2f s' % (name, seq.get_name(), contact, '%.3f' % cut if cut is not None else '-', total))
+    return make_action(name, montage, 'State.Attacking', damage)
+
+
+steps = [clip(P + 'Combo_Attack_%02d_%02d' % (PLAYER_COMBO, n)) for n in (1, 2, 3, 4)]
+cuts = []
+for a, b in zip(steps, steps[1:]):
+    t, d = seam(a, b)
+    cuts.append(t)
+    report.append('combo seam %s -> %s at %.3f s, %.1f cm' % (a.get_name(), b.get_name(), t, d))
+attacks = [player_attack('Attack%d' % (i + 1), seq, cuts[i] if i < len(cuts) else None, 20.0 if i < 3 else 28.0) for i, seq in enumerate(steps)]
+for a, b in zip(attacks, attacks[1:]):
+    a.set_editor_property('combo_next', b)
+    eal.save_asset(a.get_path_name(), False)
+
+# Dodge: the pack's combat dodge in four directions, cut to the design's step (CombatDesign 2.5,
+# REFERENCE_SPEC H): i-frames on frames 2 to 10, guard after 0.2 s, attack after 0.3 s, another
+# step after 0.35 s, over at 0.45 s. Only the clip's slow return to the stance is left out; its
+# start, where the travel is, plays whole.
+DODGE_SECONDS = 0.45
+DODGE_WINDOWS = [
+    (unreal.ANS_IFrames, 2 / 60.0, 10 / 60.0, None),
+    (unreal.ANS_BufferOpen, 0.05, END, None),
+    (unreal.ANS_CancelWindow, 0.20, END, 'Guard'),
+    (unreal.ANS_CancelWindow, 0.30, END, 'Attack'),
+    (unreal.ANS_CancelWindow, 0.35, END, 'Dodge'),
+    (unreal.ANS_CancelWindow, 0.35, END, 'Jump'),
+]
+dodges = []
+for suffix, clip_name in (('Fwd', 'Dodge_Combat_F'), ('Bwd', 'Dodge_Combat_B'), ('Left', 'Dodge_Combat_L'), ('Right', 'Dodge_Combat_R')):
+    seq = clip(P + clip_name)
+    dodge = make_action('Dodge' + suffix, make_montage('Dodge' + suffix, [straight(seq)], DODGE_WINDOWS, 0.05, 0.25), 'State.Dodging')
+    dodge.set_editor_property('montage_end_time', DODGE_SECONDS)
+    eal.save_asset(dodge.get_path_name(), False)
+    dodges.append(dodge)
+dodges[0].set_editor_property('directional_variants', dodges)
+eal.save_asset(dodges[0].get_path_name(), False)
+
+# Reactions (actions: they lock input). Flinch from four sides; guard may cut it after 0.15 s,
+# a dodge after 0.25 s (cancel table, section 6).
+FLINCH_WINDOWS = [(unreal.ANS_CancelWindow, 0.15, END, 'Guard'), (unreal.ANS_CancelWindow, 0.25, END, 'Dodge')]
+flinches = []
+for suffix, side in (('Front', 'F'), ('Back', 'B'), ('Left', 'L'), ('Right', 'R')):
+    seq = clip(P + 'Hit_Combat_' + side)
+    flinches.append(make_action('Flinch' + suffix, make_montage('Flinch' + suffix, [straight(seq)], FLINCH_WINDOWS, 0.05, 0.15), 'State.Flinching'))
+flinches[0].set_editor_property('directional_variants', flinches)
+eal.save_asset(flinches[0].get_path_name(), False)
+knockdown = make_action('Knockdown', make_montage('Knockdown', [straight(clip(P + 'Hit_Large_Combat_F'))], [(unreal.ANS_CancelWindow, 0.6, END, 'Dodge')], 0.05, 0.2), 'State.Flinching')
+repelled = make_action('Repelled', make_montage('Repelled', [straight(clip(P + 'Hit_Combat_F'))], [(unreal.ANS_CancelWindow, 0.35, END, 'Guard')], 0.05, 0.15), 'State.Flinching')
+
+# Counter to a perilous thrust: the pack's parry and counter. Invulnerable up to just before its blow.
+parry = clip(P + 'Parry_Counter_Attack')
+parry_blows = blows(parry, 'SwordTip', after=0.25)
+counter_hit = parry_blows[0]
+counter = make_action('Counter', make_montage('Counter', [straight(parry)], [
+    (unreal.ANS_IFrames, 0.0, counter_hit - 0.1, None),
+    (unreal.ANS_HitWindow, counter_hit - ACTIVE / 2, counter_hit + ACTIVE / 2, None),
+    (unreal.ANS_CancelWindow, counter_hit + 0.3, END, 'Guard'),
+    (unreal.ANS_CancelWindow, counter_hit + 0.3, END, 'Dodge'),
+], 0.03, 0.2), 'State.Attacking', 25.0)
+report.append('Counter: Parry_Counter_Attack, blow at %.3f s (all %s)' % (counter_hit, ['%.2f' % t for t in parry_blows]))
+
+# Deathblow: the pack's execution. Invulnerable for the whole action, no windows.
+execution = clip(P + 'Execution_01')
+deathblow = make_action('Deathblow', make_montage('Deathblow', [straight(execution)], [], 0.05, 0.2), 'State.Invulnerable')
+exec_blows = blows(execution, 'SwordTip', after=0.15)
+deathblow.set_editor_property('impact_time', exec_blows[0] if exec_blows else 0.3)
+eal.save_asset(deathblow.get_path_name(), False)
+report.append('Deathblow: Execution_01, blade arrives at %s s' % ['%.2f' % t for t in exec_blows])
+
+# Heal: the pack has no drinking clip. The heal is the stance itself, held for 0.9 s (section 2.9),
+# with its own sound and light (DuelPlayerCharacter::HandleActionStarted).
+# The montage runs past 0.9 s by its blend-out: the action (and the heal) ends where the blend-out starts.
+heal = make_action('Heal', make_montage('Heal', [straight(clip(P + 'Idle_Combat'), end=1.05)], [(unreal.ANS_BufferOpen, 0.65, END, None)], 0.15, 0.15), 'State.Healing')
+heal.set_editor_property('heal_fraction', 0.4)
+eal.save_asset(heal.get_path_name(), False)
+
+block_hit = clip(P + 'Block_Hit')
+player_guard_hit = plain_montage('GuardHit', block_hit, 1.0, 0.03, 0.15)
+player_deflect = plain_montage('Deflect', block_hit, 1.25, 0.02, 0.15)
+player_break = plain_montage('GuardBreak', clip(P + 'Block_Hit_Break'), 1.0, 0.03, 0.2)
+player_death = plain_montage('Death', clip(P + 'Hit_Combat_Death'), 1.0, 0.05, 0.0)
+
+
+def dirs(prefix, suffix='_RM'):
+    order = ('F_0', 'F_R_45', 'F_R_90', 'B_R_45', 'B_180', 'B_L_45', 'F_L_90', 'F_L_45')
+    d = unreal.DirectionalClips()
+    d.set_editor_property('clips', [clip(P + prefix + o + suffix) for o in order])
+    return d
+
+
+player_set = unreal.FighterAnimSet()
+for key, value in (
+        ('idle', clip(P + 'Idle_Combat')),
+        ('run_loop', clip(P + 'Run_Combat_Loop_F_0_RM')), ('run_start', clip(P + 'Run_Combat_Start_F_0_RM')), ('run_stop', clip(P + 'Run_Combat_Stop_F_0_RM')),
+        ('strafe_loop', eal.load_asset(CHARS + 'BS_Player_Walk')), ('strafe_starts', dirs('Walk_Combat_Start_')), ('strafe_stops', dirs('Walk_Combat_Stop_')),
+        ('guard_start', clip(P + 'Block_Start')), ('guard_loop', clip(P + 'Block_Loop')), ('guard_end', clip(P + 'Block_End')),
+        ('guard_move_loop', eal.load_asset(CHARS + 'BS_Player_GuardWalk')), ('guard_move_starts', dirs('Walk_Block_Start_')), ('guard_move_stops', dirs('Walk_Block_Stop_')),
+        ('jump_start', clip(P + 'Jump_Combat_Start_0')), ('jump_loop', clip(P + 'Jump_Combat_Loop_0')), ('jump_land', clip(P + 'Jump_Combat_End_0')),
+        ('guard_start_rate', 1.25), ('guard_blend_in', 0.05), ('blend_time', 0.15),
+        ('guard_start_offset', first_motion(clip(P + 'Block_Start'), 'SwordTip'))):
+    player_set.set_editor_property(key, value)
+report.append('player guard start skips the still lead-in: %.3f s' % player_set.get_editor_property('guard_start_offset'))
+
+player = eal.load_asset('/Game/Duel/Data/DA_Player')
+for key, value in (
+        ('body_mesh', mesh), ('anim_class', unreal.load_object(None, ANIM_CLASS)), ('body_materials', []), ('body_scale', 1.0),
+        ('weapon_mesh', eal.load_asset('/Game/Sword_Animations/Demo/Mannequin/Character/Mesh/Sword')), ('weapon_socket', 'SwordGrip'), ('weapon_scale', 1.0),
+        ('weapon_base_socket', 'SwordBase'), ('weapon_mid_socket', 'SwordMid'), ('weapon_tip_socket', 'SwordTip'), ('weapon_trace_radius', 10.0),
+        ('anim_set', player_set),
+        ('actions', {unreal.ActionInput.ATTACK: attacks[0], unreal.ActionInput.DODGE: dodges[0], unreal.ActionInput.HEAL: heal}),
+        ('guard_hit_montage', player_guard_hit), ('deflect_montage', player_deflect), ('posture_break_montage', player_break),
+        ('death_montage', player_death), ('life_lost_montage', None), ('hit_react_montage', None),
+        ('flinch_action', flinches[0]), ('knockdown_action', knockdown), ('repelled_action', repelled),
+        ('deathblow_action', deathblow), ('counter_action', counter), ('knockdown_damage', 30.0),
+        ('posture_break_duration', player_break.get_play_length())):
+    player.set_editor_property(key, value)
+eal.save_asset(player.get_path_name(), False)
+
+# =============================================================================================
+# BOSS: GreatSword
+# =============================================================================================
+def boss_series(name, parts, damage=20.0, windup_rate=1.0, **hit):
+    """A series the way the pack's author joins it (Combo_Sample montages): the clips one after
+    another, whole. windup_rate slows (<1) or speeds the first clip's wind-up, within x1.25."""
+    pieces, contacts, at = [], [], 0.0
+    for index, part in enumerate(parts):
+        # "Clip:-" carries no blow (a charge, a spin-up), "Clip:last" only its last one.
+        part, _, which = part.partition(':')
+        seq = clip(B + part)
+        length = seq.get_play_length()
+        local = [] if which == '-' else blows(seq, 'GreatSwordTip', after=0.05 if index else 0.1)
+        if which == 'last':
+            local = local[-1:]
+        if index == 0 and windup_rate != 1.0 and local:
+            first = local[0] - 0.15
+            pieces.append((seq, [(at, 0.0), (at + first / windup_rate, first), (at + first / windup_rate + length - first, length)]))
+            shift = first / windup_rate - first
+        else:
+            pieces.append(straight(seq, at=at))
+            shift = 0.0
+        contacts += [at + t + shift for t in local]
+        at = pieces[-1][1][-1][0]
+    windows = [(unreal.ANS_SuperArmor, 0.0, contacts[-1] + ACTIVE, None),
+               (unreal.ANS_Tracking, 0.0, contacts[0] - BOSS_LOCK, 540.0),
+               (unreal.ANS_Tracking, contacts[0] - BOSS_LOCK, contacts[0] - ACTIVE / 2, 60.0),
+               (unreal.ANS_Tracking, contacts[-1] + ACTIVE / 2, END, 90.0)]
+    for i, c in enumerate(contacts):
+        windows.append((unreal.ANS_HitWindow, c - ACTIVE / 2, c + ACTIVE / 2, None))
+        if i + 1 < len(contacts):
+            windows.append((unreal.ANS_Tracking, c + ACTIVE / 2, contacts[i + 1] - ACTIVE / 2 - 0.05, 60.0))
+    montage = make_montage(name, pieces, windows, blend_in=0.15, blend_out=0.3)
+    add_warp_window(montage, contacts[0] - BOSS_LOCK)
+    action = make_action(name, montage, 'State.Attacking', damage, **hit)
+    report.append('%s: %s, blows at %s s, %.2f s' % (name, '+'.join(parts), ', '.join('%.3f' % c for c in contacts), at))
+    return action
+
+
+SERIES = globals().get('SERIES', {
+    # name: (pack pieces, damage, wind-up rate, hit settings)
+    'BossHeavy': (['Attack01'], 25.0, 1.0, {}),
+    'BossOverhead': (['Attack03'], 25.0, 1.0, {'heavy': True}),
+    'BossCombo1': (['Combo_Attack01', 'Combo_Attack02', 'Combo_Attack03'], 18.0, 1.0, {}),
+    'BossCombo3': (['Combo_Attack04', 'Combo_Attack06'], 18.0, 1.0, {}),
+    'BossCombo4': (['Combo_Attack04', 'Combo_Attack05'], 20.0, 1.0, {}),
+    # Perilous sweep: the pack's charge (start, hold) and its low horizontal swing, 0.5 m off the ground.
+    'BossSweep': (['FocusEnergy_R_Start:-', 'FocusEnergy_R_Loop:-', 'FocusEnergy_R_Attack01'], 35.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': unreal.PerilousType.SWEEP}),
+    # Perilous thrust: the lunge whose point travels along the blade (Attack11, blow at 1.07 s).
+    'BossThrust': (['Attack11:last'], 35.0, 1.0, {'heavy': True, 'can_guard': False, 'perilous_type': unreal.PerilousType.THRUST}),
+    # The dash and slash that covers ground: the answer to a player who heals or backs away.
+    'BossCloser': (['SPAttack1'], 22.0, 0.8, {}),
+    # Phase 2: new strings of the same pieces, and one new attack.
+    'BossCombo5': (['Combo_Attack04', 'Combo_Attack05_1', 'Combo_Attack03_1'], 18.0, 1.0, {}),
+    'BossCombo6': (['Combo_Attack04', 'Combo_Attack06_1', 'Combo_Attack03_2', 'Combo_Attack08'], 18.0, 1.0, {}),
+    # The spin-up is the telegraph (the author's Whirlwind_1: start, two turns, power finish); one blow, at the finish.
+    'BossWhirlwind': (['Whirlwind_Start:-', 'Whirlwind_Loop:-', 'Whirlwind_Loop:-', 'Whirlwind_PowerEnd1'], 25.0, 1.0, {'heavy': True}),
+})
+boss_actions = {name: boss_series(name, parts, damage, rate, **hit) for name, (parts, damage, rate, hit) in SERIES.items()}
+PHASE2_RATE = 1.15
+phase2 = {}
+for name in ('BossHeavy', 'BossOverhead', 'BossCombo1', 'BossCombo3', 'BossCombo4', 'BossSweep', 'BossThrust', 'BossCloser'):
+    source = boss_actions[name]
+    hit = source.get_editor_property('hit')
+    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), PHASE2_RATE,
+                               heavy=hit.get_editor_property('heavy'), can_guard=hit.get_editor_property('can_guard'),
+                               can_deflect=hit.get_editor_property('can_deflect'), perilous_type=hit.get_editor_property('perilous_type'))
+
+
+def rule(action, lo, hi, weight=1.0, phase=0, opening=False, closer=False, breaker=False, delayed=False, angle=60.0):
+    r = unreal.BossAttackRule()
+    for key, value in (('action', action), ('min_range', lo), ('max_range', hi), ('weight', weight), ('phase', phase), ('opening', opening),
+                       ('closer', closer), ('guard_breaker', breaker), ('delayed', delayed), ('max_angle', angle)):
+        r.set_editor_property(key, value)
+    return r
+
+
+A = boss_actions
+RULES = [
+    rule(A['BossHeavy'], 0, 420, 1.0, 1, opening=True),
+    rule(A['BossOverhead'], 0, 380, 1.0, 1, opening=True, breaker=True, delayed=True),
+    rule(A['BossCombo1'], 0, 380, 1.4, 1),
+    rule(A['BossCombo3'], 0, 380, 1.0, 1),
+    rule(A['BossCombo4'], 0, 380, 1.0, 1, delayed=True),
+    rule(A['BossSweep'], 0, 420, 0.8, 1, breaker=True),
+    rule(A['BossThrust'], 150, 600, 0.8, 1),
+    rule(A['BossCloser'], 300, 1000, 0.6, 1, closer=True),
+    rule(phase2['BossHeavy'], 0, 420, 0.6, 2),
+    rule(phase2['BossOverhead'], 0, 380, 0.6, 2, breaker=True, delayed=True),
+    rule(phase2['BossCombo1'], 0, 380, 1.0, 2),
+    rule(phase2['BossCombo3'], 0, 380, 0.8, 2),
+    rule(phase2['BossCombo4'], 0, 380, 0.8, 2, delayed=True),
+    rule(phase2['BossSweep'], 0, 420, 0.8, 2, breaker=True),
+    rule(phase2['BossThrust'], 150, 600, 0.8, 2),
+    rule(phase2['BossCloser'], 300, 1000, 0.6, 2, closer=True),
+    rule(A['BossCombo5'], 0, 380, 1.2, 2),
+    rule(A['BossCombo6'], 0, 380, 1.2, 2),
+    rule(A['BossWhirlwind'], 0, 400, 1.0, 2, breaker=True),
+]
+
+# Boss reactions, from its own pack.
+boss_flinches = []
+for suffix, side in (('Front', 'F'), ('Back', 'B'), ('Left', 'L'), ('Right', 'R')):
+    seq = clip(B + 'Hit_' + side)
+    boss_flinches.append(make_action('BossFlinch' + suffix, make_montage('BossFlinch' + suffix, [straight(seq)], [], 0.05, 0.25), 'State.Flinching'))
+boss_flinches[0].set_editor_property('directional_variants', boss_flinches)
+eal.save_asset(boss_flinches[0].get_path_name(), False)
+boss_repelled = make_action('BossRepelled', make_montage('BossRepelled', [straight(clip(B + 'Hit_F'))], [], 0.05, 0.25), 'State.Flinching')
+defense_hit = clip(B + 'Defense_Hit')
+boss_guard_hit = plain_montage('BossGuardHit', defense_hit, 1.0, 0.03, 0.15)
+boss_deflect = plain_montage('BossDeflect', defense_hit, 1.25, 0.02, 0.15)
+boss_break = plain_montage('BossGuardBreak', clip(B + 'Defense_Broken'), 1.0, 0.05, 0.25)
+fall = [clip(B + n) for n in ('Falldown_F_Start', 'Falldown_F_Loop', 'Falldown_F_End')]
+fall_pieces, at = [], 0.0
+for seq in fall:
+    fall_pieces.append(straight(seq, at=at))
+    at = fall_pieces[-1][1][-1][0]
+boss_life_lost = make_montage('BossLifeLost', fall_pieces, [], 0.1, 0.3)
+boss_death = plain_montage('BossDeath', clip(B + 'Die_1'), 1.0, 0.1, 0.0)
+
+
+def bdirs(prefix, suffix):
+    d = unreal.DirectionalClips()
+    d.set_editor_property('clips', [clip(B + prefix + o + suffix) for o in ('F', 'R', 'B', 'L')])
+    return d
+
+
+boss_set = unreal.FighterAnimSet()
+for key, value in (
+        ('idle', clip(B + 'Idle')),
+        ('run_loop', clip(B + 'Strafe_Run_F')), ('run_start', clip(B + 'Strafe_Run_F_Start')), ('run_stop', clip(B + 'Strafe_Run_F_End')),
+        ('strafe_loop', eal.load_asset(CHARS + 'BS_Boss_Walk')), ('strafe_starts', bdirs('Strafe_Walk_', '_Start')), ('strafe_stops', bdirs('Strafe_Walk_', '_End')),
+        ('guard_start', clip(B + 'Defense_Start')), ('guard_loop', clip(B + 'Defense_Loop')), ('guard_end', clip(B + 'Defense_End')),
+        ('guard_move_loop', None), ('jump_start', clip(B + 'Jump_Start')), ('jump_loop', clip(B + 'Jump_Loop')), ('jump_land', clip(B + 'Jump_End')),
+        ('guard_start_rate', 1.25), ('guard_blend_in', 0.05), ('blend_time', 0.2),
+        ('guard_start_offset', first_motion(clip(B + 'Defense_Start'), 'GreatSwordTip'))):
+    boss_set.set_editor_property(key, value)
+
+boss = eal.load_asset('/Game/Duel/Data/DA_SwordBoss')
+for key, value in (
+        ('body_mesh', mesh), ('anim_class', unreal.load_object(None, ANIM_CLASS)), ('body_scale', 1.2),
+        ('weapon_mesh', eal.load_asset('/Game/GreatSword/GreatSword/Weapon/GreatSword_01')), ('weapon_socket', 'GreatSwordGrip'), ('weapon_scale', 1.0),
+        ('weapon_base_socket', 'GreatSwordBase'), ('weapon_mid_socket', 'GreatSwordMid'), ('weapon_tip_socket', 'GreatSwordTip'), ('weapon_trace_radius', 14.0),
+        ('anim_set', boss_set),
+        ('attack_set', list(boss_actions.values()) + list(phase2.values())), ('attack_rules', RULES),
+        ('guard_hit_montage', boss_guard_hit), ('deflect_montage', boss_deflect), ('posture_break_montage', boss_break),
+        ('death_montage', boss_death), ('life_lost_montage', boss_life_lost), ('hit_react_montage', None),
+        ('flinch_action', boss_flinches[0]), ('knockdown_action', None), ('repelled_action', boss_repelled),
+        ('posture_break_duration', boss_break.get_play_length() + 0.3)):
+    boss.set_editor_property(key, value)
+eal.save_asset(boss.get_path_name(), False)
+
+# The base layer takes root motion from everything (DECISIONS, D46): a clip that stands still has to
+# say so, or the capsule keeps whatever speed it had (a landing would slide).
+for anim_set in (player_set, boss_set):
+    for key in ('idle', 'run_loop', 'run_start', 'run_stop', 'guard_start', 'guard_loop', 'guard_end', 'jump_start', 'jump_loop', 'jump_land'):
+        seq = anim_set.get_editor_property(key)
+        if isinstance(seq, unreal.AnimSequence) and not seq.get_editor_property('enable_root_motion'):
+            seq.set_editor_property('enable_root_motion', True)
+            seq.set_editor_property('force_root_lock', False)
+            eal.save_asset(seq.get_path_name(), False)
+
+result = '\n'.join(report)

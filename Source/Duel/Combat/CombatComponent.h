@@ -116,7 +116,7 @@ public:
 	int32 GetHealChargesLeft() const { return HealChargesLeft; }
 
 	/** Plays a pose or reaction that is not an action: it locks nothing and is skipped while an action runs. */
-	void PlayReaction(UAnimMontage* Montage, bool bHoldFirstFrame = false);
+	void PlayReaction(UAnimMontage* Montage);
 
 	/** Full reset used by the restart loop instead of reloading the level. */
 	void ResetCombatState();

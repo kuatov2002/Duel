@@ -63,6 +63,13 @@ public:
 	/** The damage windows of the montage in seconds since the action started (x opens, y closes), in order. */
 	void GetHitWindows(TArray<FVector2f>& OutWindows) const;
 
+	/**
+	 * Seconds into the action at which the blade reaches its target, for an action that has no damage
+	 * window (a deathblow): the victim's own reaction starts there.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Attack", meta = (ClampMin = 0, Units = "s"))
+	float ImpactTime = 0.f;
+
 	/** Action an attack press chains into while this action's combo window is open. */
 	UPROPERTY(EditAnywhere, Category = "Attack")
 	TObjectPtr<UActionData> ComboNext;

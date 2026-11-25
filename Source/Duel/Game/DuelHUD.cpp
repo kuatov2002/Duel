@@ -1,4 +1,6 @@
 #include "Game/DuelHUD.h"
+#include "Game/DuelMenu.h"
+#include "Misc/ScopeExit.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatantData.h"
 #include "Engine/Canvas.h"
@@ -78,6 +80,11 @@ void ADuelHUD::DrawHUD()
 	{
 		return;
 	}
+	ON_SCOPE_EXIT
+	{
+		// The pause menu over everything, when it is open.
+		FDuelMenu::Get().Draw(Canvas, PlayerOwner);
+	};
 	DrawPostureBar(*Player, PlayerBar, 0.9f, 0.3f, TEXT("player"));
 	DrawHealthBar(*Player, 0.93f, 0.3f, Player->GetHealChargesLeft());
 

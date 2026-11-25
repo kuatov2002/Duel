@@ -1,4 +1,5 @@
 #include "Game/DuelBossCharacter.h"
+#include "Algo/Count.h"
 #include "Animation/AnimInstance.h"
 #include "Combat/ActionData.h"
 #include "Combat/CombatDebug.h"
@@ -6,12 +7,32 @@
 #include "Combat/CombatantData.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
-#include "Engine/StaticMesh.h"
 #include "EngineUtils.h"
 #include "Game/DuelGameMode.h"
 #include "Game/DuelSettings.h"
+#include "Game/FeelCapture.h"
 #include "GameFramework/CharacterMovementComponent.h"
-#include "UObject/ConstructorHelpers.h"
+#include "Kismet/GameplayStatics.h"
+#include "Materials/MaterialInterface.h"
+
+namespace
+{
+	// How the player's habits are read: presses, attacks and dodges in a recent stretch of time.
+	constexpr double HabitWindowSeconds = 3.0;
+	constexpr int32 GuardSpamPresses = 4;
+	constexpr int32 AttackSpamCount = 4;
+	constexpr int32 DodgeSpamCount = 3;
+	constexpr double TurtleSeconds = 2.5;
+	// A heal is punished only when the boss can see it from where it stands.
+	constexpr float HealPunishDistance = 1200.f;
+	// The perilous signal: red on the blade for this long from the start of the wind-up.
+	constexpr double PerilousSignalSeconds = 0.6;
+
+	void Prune(TArray<double>& Times, double Now)
+	{
+		Times.RemoveAll([Now](double T) { return Now - T > HabitWindowSeconds; });
+	}
+}
 
 ADuelBossCharacter::ADuelBossCharacter()
 {
@@ -20,13 +41,6 @@ ADuelBossCharacter::ADuelBossCharacter()
 	GetCharacterMovement()->bOrientRotationToMovement = false;
 	// No controller possesses it, and root motion still has to move the capsule.
 	GetCharacterMovement()->bRunPhysicsWithNoController = true;
-
-	static ConstructorHelpers::FObjectFinder<UStaticMesh> Sphere(TEXT("/Engine/BasicShapes/Sphere.Sphere"));
-	Pauldron = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("Pauldron"));
-	Pauldron->SetupAttachment(GetMesh(), TEXT("upperarm_l"));
-	Pauldron->SetStaticMesh(Sphere.Object);
-	Pauldron->SetRelativeScale3D(FVector(0.34f, 0.3f, 0.3f));
-	Pauldron->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 }
 
 UCombatantData* ADuelBossCharacter::LoadDefaultData() const
@@ -42,21 +56,33 @@ void ADuelBossCharacter::BeginPlay()
 	FParse::Value(FCommandLine::Get(), TEXT("BotSeed="), Seed);
 	Random.Initialize(Seed != 0 ? Seed : static_cast<int32>(FPlatformTime::Cycles64()));
 	bPassive |= FParse::Param(FCommandLine::Get(), TEXT("BossPassive"));
-	GetCharacterMovement()->MaxWalkSpeed = WalkSpeed;
+	FParse::Value(FCommandLine::Get(), TEXT("BossOpening="), OpeningSeconds);
 
 	SpawnTransform = GetActorTransform();
+	FightStartTime = GetWorld()->GetTimeSeconds();
 	Combat->OnReset.AddWeakLambda(this, [this]()
 	{
 		SetActorTransform(SpawnTransform);
+		Phase = 1;
+		FightStartTime = GetWorld()->GetTimeSeconds();
+		RecentAttacks.Reset();
+		SetPerilousSignal(false);
 		RestartPause();
 	});
-	Combat->OnLifeLost.AddUObject(this, &ADuelBossCharacter::RestartPause);
+	Combat->OnLifeLost.AddWeakLambda(this, [this]()
+	{
+		// The second life is the second phase: the same attacks faster, new strings, one new attack.
+		Phase = 2;
+		SetPerilousSignal(false);
+		RestartPause();
+	});
 	Combat->OnHitResolved.AddUObject(this, &ADuelBossCharacter::HandleHitTaken);
 	Combat->OnDied.AddWeakLambda(this, [this]()
 	{
+		SetPerilousSignal(false);
 		if (ADuelGameMode* GameMode = GetWorld()->GetAuthGameMode<ADuelGameMode>())
 		{
-			GameMode->NotifyFightOver();
+			GameMode->NotifyFightOver(true);
 		}
 	});
 	RestartPause();
@@ -79,13 +105,56 @@ AActor* ADuelBossCharacter::FindTarget() const
 	return Best;
 }
 
+void ADuelBossCharacter::WatchTarget(UCombatComponent* TargetCombat)
+{
+	if (!TargetCombat || WatchedTarget == TargetCombat)
+	{
+		return;
+	}
+	WatchedTarget = TargetCombat;
+	TargetCombat->OnGuardPressed.AddWeakLambda(this, [this]() { GuardPressTimes.Add(GetWorld()->GetTimeSeconds()); });
+	TargetCombat->OnActionStarted.AddWeakLambda(this, [this](const UActionData* Action)
+	{
+		if (!Action)
+		{
+			return;
+		}
+		const double Now = GetWorld()->GetTimeSeconds();
+		if (Action->HealFraction > 0.f)
+		{
+			bTargetHealing = true;
+		}
+		else if (Action->StateTag.ToString().Contains(TEXT("Attack")))
+		{
+			TargetAttackTimes.Add(Now);
+		}
+		else if (Action->StateTag.ToString().Contains(TEXT("Dodg")))
+		{
+			TargetDodgeTimes.Add(Now);
+		}
+	});
+}
+
 void ADuelBossCharacter::RestartPause()
 {
-	PauseLeft = Random.FRandRange(IdleTimeMin, FMath::Max(IdleTimeMin, IdleTimeMax));
+	const float Scale = Phase >= 2 ? Phase2PauseScale : 1.f;
+	PauseLeft = Random.FRandRange(IdleTimeMin, FMath::Max(IdleTimeMin, IdleTimeMax)) * Scale;
 }
 
 void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 {
+	if (Resolution.AttackId == CounterAttackId && Resolution.Outcome == EHitOutcome::Hit && !Combat->IsDead())
+	{
+		// Countered in the middle of a thrust (the mikiri): the lunge is stopped and posture takes the blow.
+		Combat->AddPosture(CounterPosture, true);
+		if (!Combat->IsPostureBroken() && Combat->GetData().FlinchAction)
+		{
+			Combat->EndAction();
+			Combat->StartAction(Combat->GetData().FlinchAction, FVector2D(0.f, 1.f));
+		}
+		SetPerilousSignal(false);
+		return;
+	}
 	if (Resolution.bAutoDeflected)
 	{
 		// Turn taking (REFERENCE_SPEC, E): having deflected by rule, the boss answers at once.
@@ -94,31 +163,103 @@ void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 	}
 }
 
-const UActionData* ADuelBossCharacter::PickAttack()
+const FBossAttackRule* ADuelBossCharacter::FindRule(const UActionData* Action) const
 {
-	const TArray<TObjectPtr<UActionData>>& Attacks = Combat->GetData().AttackSet;
-	const FName Forced = DuelDebug::BossAttackForce();
-	TArray<int32> Candidates;
-	for (int32 Index = 0; Index < Attacks.Num(); ++Index)
+	for (const FBossAttackRule& Rule : Combat->GetData().AttackRules)
 	{
-		// Forced by the console for tuning one attack; otherwise anything but the one just used.
-		if (Attacks[Index] && (Forced.IsNone() ? Index != LastAttackIndex || Attacks.Num() == 1 : Attacks[Index]->Hit.AttackId == Forced))
+		if (Rule.Action == Action)
 		{
-			Candidates.Add(Index);
+			return &Rule;
 		}
+	}
+	return nullptr;
+}
+
+const UActionData* ADuelBossCharacter::PickAttack(float Distance, float Angle)
+{
+	const UCombatantData& D = Combat->GetData();
+	const FName Forced = DuelDebug::BossAttackForce();
+	if (!Forced.IsNone())
+	{
+		for (const UActionData* Attack : D.AttackSet)
+		{
+			if (Attack && Attack->Hit.AttackId == Forced)
+			{
+				return Attack;
+			}
+		}
+	}
+
+	const double Now = GetWorld()->GetTimeSeconds();
+	const bool bOpening = Now - FightStartTime < OpeningSeconds;
+	const UCombatComponent* Target = WatchedTarget.Get();
+	Prune(GuardPressTimes, Now);
+	Prune(TargetAttackTimes, Now);
+	Prune(TargetDodgeTimes, Now);
+	const bool bTurtle = TargetGuardSince >= 0.0 && Now - TargetGuardSince > TurtleSeconds;
+	const bool bGuardSpam = GuardPressTimes.Num() >= GuardSpamPresses;
+	const bool bDodgeSpam = TargetDodgeTimes.Num() >= DodgeSpamCount;
+	const bool bHealing = bTargetHealing;
+
+	struct FCandidate { const FBossAttackRule* Rule; float Weight; };
+	TArray<FCandidate, TInlineAllocator<16>> Candidates;
+	float Total = 0.f;
+	for (const FBossAttackRule& Rule : D.AttackRules)
+	{
+		if (!Rule.Action || (Rule.Phase != 0 && Rule.Phase != Phase) || (bOpening && !Rule.bOpening))
+		{
+			continue;
+		}
+		if (Distance < Rule.MinRange || Distance > Rule.MaxRange || Angle > Rule.MaxAngle)
+		{
+			continue;
+		}
+		float Weight = Rule.Weight;
+		// Never the same attack twice in a row; one used twice in the last four is rarer still.
+		if (RecentAttacks.Num() > 0 && RecentAttacks.Last() == Rule.Action)
+		{
+			continue;
+		}
+		const int32 Uses = Algo::Count(RecentAttacks, Rule.Action.Get());
+		Weight /= 1.f + 2.f * Uses;
+		// The player's habits, answered (CombatDesign 9.4).
+		if (bHealing && Rule.bCloser) { Weight *= 8.f; }
+		if (bTurtle && Rule.bGuardBreaker) { Weight *= 6.f; }
+		if ((bGuardSpam || bDodgeSpam) && Rule.bDelayed) { Weight *= 5.f; }
+		Candidates.Add({ &Rule, Weight });
+		Total += Weight;
 	}
 	if (Candidates.Num() == 0)
 	{
+		// No rules at all (old data): any attack but the last.
+		if (D.AttackRules.Num() == 0)
+		{
+			TArray<const UActionData*> Any;
+			for (const UActionData* Attack : D.AttackSet)
+			{
+				if (Attack && (RecentAttacks.Num() == 0 || Attack != RecentAttacks.Last() || D.AttackSet.Num() == 1))
+				{
+					Any.Add(Attack);
+				}
+			}
+			return Any.Num() > 0 ? Any[Random.RandHelper(Any.Num())] : nullptr;
+		}
 		return nullptr;
 	}
-	LastAttackIndex = Candidates[Random.RandHelper(Candidates.Num())];
-	return Attacks[LastAttackIndex];
+	float Roll = Random.FRand() * Total;
+	for (const FCandidate& Candidate : Candidates)
+	{
+		Roll -= Candidate.Weight;
+		if (Roll <= 0.f)
+		{
+			return Candidate.Rule->Action;
+		}
+	}
+	return Candidates.Last().Rule->Action;
 }
 
 void ADuelBossCharacter::StartAttack(const UActionData* Attack)
 {
-	// What a watching player knows of this attack: when each blow lands (the middle of its
-	// damage window) and when it is over.
 	TArray<FVector2f> Windows;
 	Attack->GetHitWindows(Windows);
 	StrikeTimes.Reset();
@@ -130,14 +271,62 @@ void ADuelBossCharacter::StartAttack(const UActionData* Attack)
 	}
 	++AttackSerial;
 	bCounterPending = false;
+	bTargetHealing = false;
+	RecentAttacks.Add(Attack);
+	if (RecentAttacks.Num() > 4)
+	{
+		RecentAttacks.RemoveAt(0);
+	}
+	Combat->SetMoveIntent(FVector2D::ZeroVector);
 	Combat->HoldGuard(false);
 	Combat->StartAction(Attack);
+	if (Attack->Hit.PerilousType != EPerilousType::None)
+	{
+		SetPerilousSignal(true);
+	}
+	if (AFeelCapture* Capture = AFeelCapture::Get(GetWorld()))
+	{
+		Capture->AddEvent(TEXT("boss_attack"), FString::Printf(TEXT("%s phase=%d perilous=%d"), *Attack->Hit.AttackId.ToString(), Phase, static_cast<int32>(Attack->Hit.PerilousType)));
+	}
+}
+
+void ADuelBossCharacter::SetPerilousSignal(bool bOn)
+{
+	const UCombatantData& D = Combat->GetData();
+	if (bOn)
+	{
+		// Red on the blade and a sound, no icon (REFERENCE_SPEC, F).
+		WeaponMesh->SetOverlayMaterial(D.PerilousOverlay);
+		if (D.PerilousSound)
+		{
+			UGameplayStatics::PlaySoundAtLocation(this, D.PerilousSound, WeaponMesh->GetComponentLocation());
+		}
+		PerilousSignalUntil = GetWorld()->GetTimeSeconds() + PerilousSignalSeconds;
+	}
+	else
+	{
+		WeaponMesh->SetOverlayMaterial(nullptr);
+		PerilousSignalUntil = 0.0;
+	}
+}
+
+bool ADuelBossCharacter::IsThrustIncoming() const
+{
+	const UActionData* Action = Combat->GetCurrentAction();
+	if (!Action || Action->Hit.PerilousType != EPerilousType::Thrust)
+	{
+		return false;
+	}
+	FBossTelegraph Telegraph;
+	GetTelegraph(Telegraph);
+	return !Telegraph.bRecovering;
 }
 
 void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 {
 	Out = FBossTelegraph();
 	Out.AttackSerial = AttackSerial;
+	Out.bGuarding = Combat->IsGuardHeld();
 	const UActionData* Action = Combat->GetCurrentAction();
 	if (!Action)
 	{
@@ -149,6 +338,7 @@ void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 		Out.bRecovering = true;
 		return;
 	}
+	Out.Perilous = Action->Hit.PerilousType;
 	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
 	Out.Elapsed = Anim ? (Anim->Montage_GetPosition(Action->Montage) - Action->MontageStartTime) / Action->PlayRate : 0.f;
 	Out.StrikeTimes = StrikeTimes;
@@ -163,19 +353,40 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
 
-	const AActor* Target = FindTarget();
+	const double Now = GetWorld()->GetTimeSeconds();
+	if (PerilousSignalUntil > 0.0 && Now > PerilousSignalUntil)
+	{
+		SetPerilousSignal(false);
+	}
+	if (const UActionData* Current = Combat->GetCurrentAction())
+	{
+		AttackSeconds.FindOrAdd(Current->Hit.AttackId) += DeltaTime;
+	}
+
+	AActor* Target = FindTarget();
 	if (!Target || Combat->IsDead() || Combat->IsPostureBroken())
 	{
+		Combat->SetMoveIntent(FVector2D::ZeroVector);
 		bWasActing = true; // getting up counts as the end of an action: a fresh pause follows
 		return;
 	}
+	UCombatComponent* TargetCombat = Target->FindComponentByClass<UCombatComponent>();
+	WatchTarget(TargetCombat);
+	if (TargetCombat)
+	{
+		const bool bGuarding = TargetCombat->IsGuardHeld();
+		TargetGuardSince = bGuarding ? (TargetGuardSince < 0.0 ? Now : TargetGuardSince) : -1.0;
+	}
 	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
+	const float Distance = ToTarget.Size2D();
+	const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), ToTarget.GetSafeNormal2D()), -1.0, 1.0)));
 
 	if (Combat->IsActionActive())
 	{
 		// Inside an action its tracking windows decide how fast the boss may turn (section 9.3):
 		// zero on active frames.
 		bWasActing = true;
+		Combat->SetMoveIntent(FVector2D::ZeroVector);
 		TurnTowards(ToTarget, Combat->GetTrackingRate(), DeltaTime);
 		return;
 	}
@@ -187,35 +398,53 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 			RestartPause();
 		}
 	}
-
-	// Between attacks the boss guards and faces its opponent. Its body is open only while it
-	// attacks (trading through super armor) and while it recovers.
-	if (!Combat->IsGuardHeld())
-	{
-		Combat->HoldGuard(true);
-	}
 	TurnTowards(ToTarget, IdleTurnRate, DeltaTime);
 
-	// Punish (section 9.4): the moment the opponent's guard breaks, stop waiting.
-	const UCombatComponent* TargetCombat = Target->FindComponentByClass<UCombatComponent>();
+	// Punish (section 9.4): the moment the opponent's guard breaks, or it starts to heal, stop waiting.
 	const bool bTargetBroken = TargetCombat && TargetCombat->IsPostureBroken();
 	if (bTargetBroken && !bTargetWasBroken)
 	{
 		PauseLeft = FMath::Min(PauseLeft, CounterDelay);
 	}
 	bTargetWasBroken = bTargetBroken;
-
-	// DeltaTime is on this actor's clock, so hitstop holds the pause too.
-	PauseLeft -= DeltaTime;
-	if (ToTarget.Size2D() > AttackDistance)
+	if (bTargetHealing && Distance < HealPunishDistance)
 	{
-		AddMovementInput(ToTarget.GetSafeNormal2D());
+		PauseLeft = FMath::Min(PauseLeft, CounterDelay);
 	}
-	else if (PauseLeft <= 0.f && (!bPassive || bCounterPending))
+	PauseLeft -= DeltaTime;
+
+	// Movement: close in when far; inside reach, stand on guard or circle (the clips carry the travel).
+	FVector2D Intent = FVector2D::ZeroVector;
+	if (Distance > EngageDistance * GetActorScale3D().X * 0.85f && !(bTargetHealing && PauseLeft <= 0.f))
 	{
-		if (const UActionData* Attack = PickAttack())
+		Intent = FVector2D(0.f, 1.f);
+	}
+	else if (PauseLeft > 0.6f && Now >= NextStrafeDecision)
+	{
+		// Half the waits are spent circling a few steps, the rest standing on guard.
+		NextStrafeDecision = Now + Random.FRandRange(1.f, 2.f);
+		StrafeUntil = Random.FRand() < 0.5f ? Now + Random.FRandRange(0.8f, 1.5f) : Now;
+		StrafeSide = Random.FRand() < 0.5f ? -1.f : 1.f;
+	}
+	if (Intent.IsZero() && Now < StrafeUntil && PauseLeft > 0.4f)
+	{
+		Intent = FVector2D(StrafeSide, 0.f);
+	}
+	Combat->SetMoveIntent(Intent);
+	// Standing still between attacks the boss guards; a blow on its guard is a blow on steel.
+	Combat->HoldGuard(Intent.IsZero());
+
+	if (PauseLeft <= 0.f && (!bPassive || bCounterPending))
+	{
+		if (const UActionData* Attack = PickAttack(Distance / GetActorScale3D().X, Angle))
 		{
 			StartAttack(Attack);
+		}
+		else if (Distance <= EngageDistance)
+		{
+			// Nothing reaches from here: step in.
+			Combat->SetMoveIntent(FVector2D(0.f, 1.f));
+			Combat->HoldGuard(false);
 		}
 	}
 }

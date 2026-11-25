@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Combat/CombatTypes.h"
 #include "UObject/Interface.h"
 #include "BossTelegraph.generated.h"
 
@@ -17,6 +18,10 @@ struct FBossTelegraph
 	float Elapsed = 0.f;
 	/** The boss is recovering from an attack: the player's turn. */
 	bool bRecovering = false;
+	/** The attack in progress is perilous: a sweep is jumped or dodged, a thrust is countered (CombatDesign 2.6). */
+	EPerilousType Perilous = EPerilousType::None;
+	/** The boss is guarding while it waits. */
+	bool bGuarding = false;
 };
 
 UINTERFACE(MinimalAPI)

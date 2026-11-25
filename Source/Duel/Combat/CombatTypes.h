@@ -3,6 +3,9 @@
 #include "CoreMinimal.h"
 #include "CombatTypes.generated.h"
 
+class UAnimSequenceBase;
+class UAnimationAsset;
+
 class UNiagaraSystem;
 class UParticleSystem;
 class USoundBase;
@@ -179,17 +182,101 @@ struct FOutcomeFeedback
 	float RumbleSeconds = 0.08f;
 };
 
-/** A bone of the sword arm and the share of the procedural reaction it takes. List parents before children. */
+/**
+ * Clips for moving in one of several directions, evenly spaced clockwise from straight ahead:
+ * 8 = F, FR, R, BR, B, BL, L, FL; 4 = F, R, B, L. Empty entries are skipped.
+ */
 USTRUCT(BlueprintType)
-struct FReactionBone
+struct FDirectionalClips
 {
 	GENERATED_BODY()
 
-	UPROPERTY(EditAnywhere, Category = "Reaction")
-	FName Bone;
+	UPROPERTY(EditAnywhere, Category = "Animation")
+	TArray<TObjectPtr<UAnimSequenceBase>> Clips;
 
-	UPROPERTY(EditAnywhere, Category = "Reaction")
-	float Weight = 1.f;
+	/** The clip for a direction in degrees (0 ahead, 90 right), or null. */
+	UAnimSequenceBase* Pick(float DirectionDegrees) const;
+};
+
+/**
+ * A fighter's locomotion and guard, all from its own pack, chained the way the pack names them:
+ * start -> loop -> stop, guard start -> guard loop -> guard end, jump start -> loop -> land.
+ * UDuelAnimInstance walks these chains; the clips carry root motion and move the capsule.
+ */
+USTRUCT(BlueprintType)
+struct FFighterAnimSet
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Animation")
+	TObjectPtr<UAnimSequenceBase> Idle;
+
+	/** Free movement (not locked on, not guarding): the body turns to the stick and runs forward. */
+	UPROPERTY(EditAnywhere, Category = "Animation|Run")
+	TObjectPtr<UAnimationAsset> RunLoop;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Run")
+	TObjectPtr<UAnimSequenceBase> RunStart;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Run")
+	TObjectPtr<UAnimSequenceBase> RunStop;
+
+	/** Locked on: the body faces the opponent and walks in any direction. A direction blend space. */
+	UPROPERTY(EditAnywhere, Category = "Animation|Strafe")
+	TObjectPtr<UAnimationAsset> StrafeLoop;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Strafe")
+	FDirectionalClips StrafeStarts;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Strafe")
+	FDirectionalClips StrafeStops;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	TObjectPtr<UAnimSequenceBase> GuardStart;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	TObjectPtr<UAnimSequenceBase> GuardLoop;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	TObjectPtr<UAnimSequenceBase> GuardEnd;
+
+	/** Walking behind a raised guard. A direction blend space; empty = the guard stands still. */
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	TObjectPtr<UAnimationAsset> GuardMoveLoop;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	FDirectionalClips GuardMoveStarts;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard")
+	FDirectionalClips GuardMoveStops;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Air")
+	TObjectPtr<UAnimSequenceBase> JumpStart;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Air")
+	TObjectPtr<UAnimSequenceBase> JumpLoop;
+
+	UPROPERTY(EditAnywhere, Category = "Animation|Air")
+	TObjectPtr<UAnimSequenceBase> JumpLand;
+
+	/**
+	 * Seconds into GuardStart at which the guard begins: the clip's still lead-in before the blade
+	 * moves is skipped, so the guard shows within two frames of the press (the task, section 3).
+	 */
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard", meta = (ClampMin = 0, Units = "s"))
+	float GuardStartOffset = 0.f;
+
+	/** Play rate of the guard start: the pack's clip may be raised a little faster for a quicker guard (at most 1.25). */
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard", meta = (ClampMin = 1, ClampMax = 1.25))
+	float GuardStartRate = 1.f;
+
+	/** Cross-fade into the guard: short, the guard must show at once (REFERENCE_SPEC, A). */
+	UPROPERTY(EditAnywhere, Category = "Animation|Guard", meta = (ClampMin = 0, Units = "s"))
+	float GuardBlendIn = 0.05f;
+
+	/** Cross-fade between the other links of the chains. */
+	UPROPERTY(EditAnywhere, Category = "Animation", meta = (ClampMin = 0, Units = "s"))
+	float BlendTime = 0.15f;
 };
 
 /**
