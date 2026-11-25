@@ -30,7 +30,7 @@ WEAPONS = [
     ('SwordGrip', '/Game/Sword_Animations/Animations/Sequence/01_Idle/Idle_Combat_Seq', P + 'Idle_Combat',
      '/Game/Sword_Animations/Demo/Mannequin/Character/Mesh/Sword', unreal.Vector(0, 1, 0), (20.0, 93.0, 164.0), 'Sword', 'hand_r'),
     ('GreatSwordGrip', None, None,
-     '/Game/GreatSword/GreatSword/Weapon/GreatSword_01', unreal.Vector(1, 0, 0), (40.0, 120.0, 200.0), 'GreatSword', 'ik_hand_gun'),
+     '/Game/GreatSword/GreatSword/Weapon/GreatSword_01', unreal.Vector(1, 0, 0), (33.0, 100.0, 166.0), 'GreatSword', 'ik_hand_gun'),
 ]
 
 

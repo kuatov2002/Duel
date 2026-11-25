@@ -11,6 +11,8 @@ param(
 	[int]$Frames = 300,
 	[string]$Map = "/Game/Duel/Maps/L_Duel",
 	[string[]]$Extra = @(),
+	[int]$ResX = 1280,
+	[int]$ResY = 720,
 	[string]$EngineRoot = "C:\Program Files\Epic Games\UE_5.9"
 )
 
@@ -19,7 +21,7 @@ $Project = Join-Path $Root "Duel.uproject"
 $Log = Join-Path $Root "Saved\Logs\FeelCapture_$Name.log"
 
 $Process = Start-Process -FilePath "$EngineRoot\Engine\Binaries\Win64\UnrealEditor.exe" -PassThru -Wait -ArgumentList (@(
-	"`"$Project`"", $Map, "-game", "-windowed", "-ResX=1280", "-ResY=720",
+	"`"$Project`"", $Map, "-game", "-windowed", "-ResX=$ResX", "-ResY=$ResY",
 	"-Bot=$Bot", "-BotScript=$BotScript", "-BotSeed=7", "-FeelCapture=$Name", "-FeelFrames=$Frames",
 	"-nosplash", "-nosound", "-unattended", "-log", "`"-abslog=$Log`"") + $Extra)
 

@@ -588,7 +588,7 @@ for key, value in (
 boss = eal.load_asset('/Game/Duel/Data/DA_SwordBoss')
 for key, value in (
         ('body_mesh', mesh), ('anim_class', unreal.load_object(None, ANIM_CLASS)), ('body_scale', 1.2),
-        ('weapon_mesh', eal.load_asset('/Game/GreatSword/GreatSword/Weapon/GreatSword_01')), ('weapon_socket', 'GreatSwordGrip'), ('weapon_scale', 1.0),
+        ('weapon_mesh', eal.load_asset('/Game/GreatSword/GreatSword/Weapon/GreatSword_01')), ('weapon_socket', 'GreatSwordGrip'), ('weapon_scale', 0.83),
         ('weapon_base_socket', 'GreatSwordBase'), ('weapon_mid_socket', 'GreatSwordMid'), ('weapon_tip_socket', 'GreatSwordTip'), ('weapon_trace_radius', 14.0),
         ('anim_set', boss_set),
         ('attack_set', list(boss_actions.values()) + list(phase2.values())), ('attack_rules', RULES),
