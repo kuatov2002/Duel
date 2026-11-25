@@ -28,8 +28,9 @@ public:
 	/** Resets every fighter in the world to its spawn state. */
 	void RestartFight();
 
+	// The player's death clip (Hit_Combat_Death) reaches the floor at 1.7 s.
 	UPROPERTY(EditDefaultsOnly, Category = "Duel", meta = (ClampMin = 0, Units = "s"))
-	float RestartDelay = 1.5f;
+	float RestartDelay = 2.2f;
 
 	/** A won fight is left on screen a little longer before it starts again. */
 	UPROPERTY(EditDefaultsOnly, Category = "Duel", meta = (ClampMin = 0, Units = "s"))

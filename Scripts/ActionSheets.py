@@ -65,4 +65,12 @@ for e in events:
         if sheet('contact_%s' % grade, max(0, frame - 6), 1, 'contact %s, 16 frames from 6 before (frame %d)' % (grade, frame)):
             done.add(key)
             made.append(key)
+deathblows = [int(e['frame']) for e in events if e['kind'] == 'spark' and e['detail'].startswith('Deathblow')]
+for name, frame in zip(('boss_LifeLost', 'boss_Death'), deathblows):
+    if sheet(name, frame, 8, '%s: from the deathblow (frame %d), every 8 frames' % (name, frame)):
+        made.append(('boss', name))
+hp = [(f, float(frames[f]['p_hp'])) for f in sorted(frames)]
+dead = next((f for (f0, a), (f, b) in zip(hp, hp[1:]) if a > 0 >= b), None)
+if dead is not None and sheet('player_Death', max(0, dead - 6), 8, 'player death: health 0 at frame %d, every 8 frames from 6 before' % dead):
+    made.append(('player', 'Death'))
 print('%d sheets: %s' % (len(made), ', '.join('%s/%s' % k for k in made)))
