@@ -613,7 +613,7 @@ RULES = [
     rule(A['BossSlash'], 0, 420, 1.0, opening=True),
     rule(A['BossOverhead'], 0, 380, 0.8, opening=True, breaker=True, delayed=True),
     rule(A['BossHigh'], 0, 380, 1.0),
-    rule(A['BossThrust'], 0, 600, 0.8, breaker=True),
+    rule(A['BossThrust'], 0, 600, 0.8, breaker=True, closer=True),
     rule(LEADS['BossCharge'], 0, 450, 0.9, breaker=True, delayed=True),
     # From any distance: up close the dash has nowhere to go and the cut comes at once (the bodies do not overlap).
     rule(A['BossSweep'], 0, 1000, 0.9, closer=True),
@@ -636,6 +636,12 @@ LINKS = [
     link('BossChargeHold', 'BossCrush', 1.0, certain=True),
     link('BossChargeHold', 'BossRelease', 0.4, certain=True),
     link('BossSweep', 'BossFollow', 1.0, phase=2, chase=True),
+    # The second phase: new ways out of the blows the first phase taught (RESEARCH, 18 and 35). The joins
+    # are not the author's (17 to 34 cm between the poses), so they cross-fade like any attack out of the stance.
+    link('BossSlash', 'BossQuick', 0.6, phase=2),
+    link('BossSlash', 'BossDelayed', 0.5, phase=2, press=True),
+    link('BossHigh', 'BossLow', 0.6, phase=2),
+    link('BossQuick', 'BossCharge', 0.5, phase=2),
 ]
 
 # Boss reactions, from its own pack.
@@ -658,7 +664,10 @@ for seq in fall:
     at = fall_pieces[-1][1][-1][0]
 boss_life_lost = make_montage('BossLifeLost', fall_pieces, [], 0.1, 0.3)
 # The leap back, whole: the pack's own dodge.
-boss_step_back = make_action('BossStepBack', make_montage('BossStepBack', [straight(clip(B + 'Dodge_B'))], [], 0.1, 0.2), 'State.Dodging')
+EVADE_WINDOWS = [(unreal.ANS_IFrames, 0.05, 0.45, None)]
+boss_step_back = make_action('BossStepBack', make_montage('BossStepBack', [straight(clip(B + 'Dodge_B'))], EVADE_WINDOWS, 0.1, 0.2), 'State.Dodging')
+boss_sidesteps = [make_action('BossStep' + side, make_montage('BossStep' + side, [straight(clip(B + 'Dodge_' + side[0]))], EVADE_WINDOWS, 0.1, 0.2), 'State.Dodging')
+                  for side in ('Left', 'Right')]
 boss_death = plain_montage('BossDeath', clip(B + 'Die_1'), 1.0, 0.1, 0.0)
 
 
@@ -691,7 +700,7 @@ for key, value in (
         ('weapon_base_socket', 'GreatSwordBase'), ('weapon_mid_socket', 'GreatSwordMid'), ('weapon_tip_socket', 'GreatSwordTip'), ('weapon_trace_radius', 14.0),
         ('anim_set', boss_set),
         ('attack_set', list(A.values())), ('lead_ins', list(LEADS.values())), ('attack_rules', RULES), ('links', LINKS),
-        ('step_back_action', boss_step_back),
+        ('step_back_action', boss_step_back), ('sidesteps', boss_sidesteps), ('phase_opener', A['BossThrust']),
         ('guard_hit_montage', boss_guard_hit), ('deflect_montage', boss_deflect), ('posture_break_montage', boss_break),
         ('death_montage', boss_death), ('life_lost_montage', boss_life_lost),
         # A blow that lands shows the pack's hit clip but locks nothing: the boss is not stun-locked by a

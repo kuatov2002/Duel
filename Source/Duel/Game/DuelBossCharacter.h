@@ -202,6 +202,10 @@ private:
 	void HandleHitTaken(const FHitResolution& Resolution);
 	void RestartPause();
 	bool IsUnderPressure() const;
+	/** Clear floor for this far in a direction. */
+	bool HasRoom(const FVector& Direction, float Room) const;
+	/** Second phase: out of the opponent's reach, to a side that has room. False if there is none. */
+	bool Evade();
 	bool IsWorn() const;
 	bool HasRoomBehind() const;
 	void WatchTarget(UCombatComponent* TargetCombat);
@@ -219,6 +223,12 @@ private:
 	bool bStepBackPending = false;
 	/** It has leapt back: what comes next is an attack that covers the ground it made. */
 	bool bFromDistance = false;
+	/** Second phase: blows taken on the body in a row, and whether the next thing the boss does is step out. */
+	int32 BodyBlows = 0;
+	bool bEvadePending = false;
+	/** Getting up into the next phase: until this time the boss neither acts nor can be hurt, and then it opens with its opener. */
+	double PhaseIntroUntil = 0.0;
+	bool bPhaseOpenerPending = false;
 	/** It leapt back because its posture was worn: it waits at a distance before it comes back in. */
 	bool bBreathing = false;
 	double LastStruckTime = -1.e9;

@@ -5,6 +5,7 @@
 #include "Combat/CombatDebug.h"
 #include "Combat/CombatComponent.h"
 #include "Combat/CombatantData.h"
+#include "Combat/DuelGameplayTags.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "EngineUtils.h"
@@ -72,6 +73,10 @@ void ADuelBossCharacter::BeginPlay()
 		bStepBackPending = false;
 		bFromDistance = false;
 		bBreathing = false;
+		BodyBlows = 0;
+		bEvadePending = false;
+		PhaseIntroUntil = 0.0;
+		bPhaseOpenerPending = false;
 		PlannedLink = nullptr;
 		SeamTime = -1.f;
 		Combat->bSeriesGoesOn = false;
@@ -80,10 +85,18 @@ void ADuelBossCharacter::BeginPlay()
 	});
 	Combat->OnLifeLost.AddWeakLambda(this, [this]()
 	{
-		// The second life is the second phase: the same attacks faster, new strings, one new attack.
+		// The second life is the second phase, and a different fighter (DECISIONS, D63): it no longer
+		// stands on guard, it steps out of blows instead of turning them away, and its series run longer.
+		// It gets up unhurt and unhurried, and always opens the same way.
 		Phase = 2;
 		SetPerilousSignal(false);
 		RestartPause();
+		const UAnimMontage* GetUp = Combat->GetData().LifeLostMontage;
+		PhaseIntroUntil = GetWorld()->GetTimeSeconds() + (GetUp ? GetUp->GetPlayLength() : 0.f) + 0.3;
+		Combat->StateTags.AddTag(DuelTags::State_Invulnerable);
+		bPhaseOpenerPending = Combat->GetData().PhaseOpener != nullptr;
+		BodyBlows = 0;
+		bEvadePending = false;
 	});
 	Combat->OnHitResolved.AddUObject(this, &ADuelBossCharacter::HandleHitTaken);
 	Combat->OnDied.AddWeakLambda(this, [this]()
@@ -164,11 +177,45 @@ bool ADuelBossCharacter::IsWorn() const
 	return Combat->GetPosture() >= WornPosture * Combat->GetData().MaxPosture;
 }
 
-bool ADuelBossCharacter::HasRoomBehind() const
+bool ADuelBossCharacter::HasRoom(const FVector& Direction, float Room) const
 {
 	FHitResult Hit;
 	const FVector From = GetActorLocation();
-	return !GetWorld()->LineTraceSingleByChannel(Hit, From, From - GetActorForwardVector().GetSafeNormal2D() * StepBackRoom, ECC_WorldStatic, FCollisionQueryParams(NAME_None, false, this));
+	return !GetWorld()->LineTraceSingleByChannel(Hit, From, From + Direction.GetSafeNormal2D() * Room, ECC_WorldStatic, FCollisionQueryParams(NAME_None, false, this));
+}
+
+bool ADuelBossCharacter::HasRoomBehind() const
+{
+	return HasRoom(-GetActorForwardVector(), StepBackRoom);
+}
+
+bool ADuelBossCharacter::Evade()
+{
+	const UCombatantData& D = Combat->GetData();
+	TArray<const UActionData*, TInlineAllocator<3>> Ways;
+	if (D.Sidesteps.IsValidIndex(0) && D.Sidesteps[0] && HasRoom(-GetActorRightVector(), StepBackRoom))
+	{
+		Ways.Add(D.Sidesteps[0]);
+	}
+	if (D.Sidesteps.IsValidIndex(1) && D.Sidesteps[1] && HasRoom(GetActorRightVector(), StepBackRoom))
+	{
+		Ways.Add(D.Sidesteps[1]);
+	}
+	if (D.StepBackAction && HasRoomBehind())
+	{
+		Ways.Add(D.StepBackAction);
+	}
+	if (Ways.Num() == 0)
+	{
+		return false;
+	}
+	bFromDistance = true;
+	bBreathing = false;
+	++AnswerCounts[1];
+	Combat->SetMoveIntent(FVector2D::ZeroVector);
+	Combat->HoldGuard(false);
+	Combat->StartAction(Ways[Random.RandHelper(Ways.Num())]);
+	return true;
 }
 
 void ADuelBossCharacter::RestartPause()
@@ -190,6 +237,13 @@ void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 		}
 		SetPerilousSignal(false);
 		return;
+	}
+	if (Phase >= 2 && Resolution.Outcome == EHitOutcome::Hit && !Combat->StateTags.HasTagExact(DuelTags::State_SuperArmor))
+	{
+		// The second phase has no guard to count blows on: it counts the ones that land, and steps
+		// out after as many as the first phase turned away (fewer while its posture is whole).
+		BodyBlows = GetWorld()->GetTimeSeconds() - LastStruckTime > Combat->GetData().HitStreakResetSeconds ? 1 : BodyBlows + 1;
+		bEvadePending = BodyBlows >= (IsWorn() ? BlowsBeforeAnswerWorn : BlowsBeforeAnswer);
 	}
 	if (Resolution.Outcome != EHitOutcome::Avoided)
 	{
@@ -223,6 +277,10 @@ const FBossAttackRule* ADuelBossCharacter::FindRule(const UActionData* Action) c
 const UActionData* ADuelBossCharacter::PickAttack(float Distance, float Angle)
 {
 	const UCombatantData& D = Combat->GetData();
+	if (bPhaseOpenerPending && D.PhaseOpener)
+	{
+		return D.PhaseOpener;
+	}
 	const FName Forced = DuelDebug::BossAttackForce();
 	if (!Forced.IsNone())
 	{
@@ -442,6 +500,9 @@ void ADuelBossCharacter::StartAttack(const UActionData* Attack, bool bChained)
 	++AttackSerial;
 	bCounterPending = false;
 	bFromDistance = false;
+	bPhaseOpenerPending = false;
+	BodyBlows = 0;
+	bEvadePending = false;
 	bTargetHealing = false;
 	if (!bChained)
 	{
@@ -536,7 +597,7 @@ void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 	{
 		return;
 	}
-	if (Action == Combat->GetData().StepBackAction)
+	if (Action == Combat->GetData().StepBackAction || Combat->GetData().Sidesteps.Contains(Action))
 	{
 		// Leaping away: neither attacking nor open.
 		return;
@@ -587,8 +648,34 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 		const bool bGuarding = TargetCombat->IsGuardHeld();
 		TargetGuardSince = bGuarding ? (TargetGuardSince < 0.0 ? Now : TargetGuardSince) : -1.0;
 	}
+	if (PhaseIntroUntil > 0.0)
+	{
+		if (Now < PhaseIntroUntil)
+		{
+			// On the floor and getting up: nothing reaches it, and it does nothing.
+			Combat->SetMoveIntent(FVector2D::ZeroVector);
+			Combat->HoldGuard(false);
+			bWasActing = true;
+			return;
+		}
+		PhaseIntroUntil = 0.0;
+		Combat->StateTags.RemoveTag(DuelTags::State_Invulnerable);
+	}
 	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
 	const float Distance = ToTarget.Size2D();
+	if (bEvadePending && !Combat->StateTags.HasTagExact(DuelTags::State_SuperArmor))
+	{
+		// Out of the recovery it was being punished in, or out of the stance: the blow after this one meets air.
+		bEvadePending = false;
+		BodyBlows = 0;
+		if (Evade())
+		{
+			SeamTime = -1.f;
+			PlannedLink = nullptr;
+			Combat->bSeriesGoesOn = false;
+			return;
+		}
+	}
 	const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), ToTarget.GetSafeNormal2D()), -1.0, 1.0)));
 
 	if (SeamTime >= 0.f && Combat->GetCurrentAction() != SeriesAttack)
@@ -627,6 +714,10 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 		{
 			RestartPause();
 		}
+		if (bPhaseOpenerPending)
+		{
+			PauseLeft = PressureAnswerDelay;
+		}
 		if (bFromDistance)
 		{
 			// The room it made is used at once (RESEARCH, 27), unless it was made to breathe: then the
@@ -651,7 +742,7 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	PauseLeft -= DeltaTime;
 	// Under the opponent's blade the boss holds its guard and waits for the blow it can turn away:
 	// pressing it keeps the turn, and the moment the pressure stops the turn is the boss's.
-	Combat->SetAutoDeflectAfterHits(IsWorn() ? BlowsBeforeAnswerWorn : BlowsBeforeAnswer);
+	Combat->SetAutoDeflectAfterHits(Phase >= 2 ? 0 : IsWorn() ? BlowsBeforeAnswerWorn : BlowsBeforeAnswer);
 	if (bCounterPending && Now - LastStruckTime > 1.5)
 	{
 		// The opponent got away before the answer could reach it.
@@ -692,8 +783,9 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 		Intent = FVector2D(StrafeSide, 0.f);
 	}
 	Combat->SetMoveIntent(Intent);
-	// Standing still between attacks the boss guards; a blow on its guard is a blow on steel.
-	Combat->HoldGuard(Intent.IsZero());
+	// Standing still between attacks the boss of the first phase guards: a blow on its guard is a blow
+	// on steel. The second phase lowers the guard: every blow reaches the body, and is answered by a step.
+	Combat->HoldGuard(Intent.IsZero() && Phase < 2);
 
 	if (PauseLeft <= 0.f && (!bPassive || bCounterPending))
 	{

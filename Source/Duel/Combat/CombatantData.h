@@ -173,6 +173,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Actions")
 	TObjectPtr<UActionData> StepBackAction;
 
+	/** Steps out of the opponent's reach to the left and to the right, in that order: how an AI that no longer guards answers a blow. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TArray<TObjectPtr<UActionData>> Sidesteps;
+
+	/** The attack every phase after the first opens with: one whose hard answer the player already knows (RESEARCH, 35). */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TObjectPtr<UActionData> PhaseOpener;
+
 	/**
 	 * The answer to a perilous thrust (CombatDesign 2.6): a dodge into it turns into this action,
 	 * the pack's "parry and counter". Its first frames are invulnerable and its blow staggers.
