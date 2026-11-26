@@ -146,7 +146,8 @@ def contacts(frames, events):
             gaps = [f(r, 'blade_gap') for r in rows[:max(stopped, 1)]]
             line += '; blades %.1f cm apart on the contact frame, %.1f at most while frozen' % (gaps[0], max(gaps))
         line += '; sparks %s' % ('on the same frame' if at in sparks else 'NOT on the contact frame')
-        after = [f(r, attacker + '_react') for r in rows[stopped:stopped + 25]]
+        # The procedural recoil was removed (DECISIONS, D47); older captures still carry its column.
+        after = [f(r, attacker + '_react') for r in rows[stopped:stopped + 25]] if attacker + '_react' in rows[0] else []
         if after and max(after) > 0.5:
             peak = max(range(len(after)), key=lambda i: after[i])
             line += '; attacker tip thrown %.1f cm, furthest %d ms after the hitstop' % (after[peak], round(peak * 1000 / 60))

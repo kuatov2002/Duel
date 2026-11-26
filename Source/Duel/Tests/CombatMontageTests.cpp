@@ -335,6 +335,17 @@ bool FNothingStartsInTheAirTest::RunTest(const FString& Parameters)
 	Combat->TryActivateOrBuffer(EActionInput::Guard);
 	Player->GetCharacterMovement()->SetMovementMode(MOVE_Falling);
 	TestOutcome(*this, TEXT("a press on the ground does not deflect in the air"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Hit);
+
+	// The one thing the air answers (DECISIONS, D60): a sweep passes under. A blow from above does not.
+	Blow.bCanGuard = false;
+	Blow.bCanDeflect = false;
+	Blow.PerilousType = EPerilousType::Sweep;
+	TestOutcome(*this, TEXT("a sweep passes under a fighter in the air"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Avoided);
+	Blow.PerilousType = EPerilousType::Crush;
+	TestOutcome(*this, TEXT("a crushing blow reaches a fighter in the air"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Hit);
+	Player->GetCharacterMovement()->DisableMovement();
+	Blow.PerilousType = EPerilousType::Sweep;
+	TestOutcome(*this, TEXT("a sweep reaches a fighter on the ground"), Combat->ResolveIncomingHit(Blow).Outcome, EHitOutcome::Hit);
 	return true;
 }
 
