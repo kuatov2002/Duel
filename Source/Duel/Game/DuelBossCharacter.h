@@ -51,6 +51,9 @@ public:
 	 */
 	const int32* GetCutCounts() const { return &CutCounts[0][0]; }
 
+	/** How the boss answered pressure: with the quick blow, with the leap back; and attacks it began by the clock while under the blade. */
+	const int32* GetAnswerCounts() const { return AnswerCounts; }
+
 	/** Seconds spent in each attack (by attack id) since the start: how much of the fight each series takes. */
 	const TMap<FName, float>& GetAttackSeconds() const { return AttackSeconds; }
 
@@ -70,6 +73,37 @@ public:
 	/** Pause before the answer to a blow the boss deflected by rule, and before punishing a broken guard. */
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
 	float CounterDelay = 0.15f;
+
+	/**
+	 * A blow of the opponent's touched the boss (its guard or its body) this recently: it is under
+	 * pressure. It starts nothing by the clock then; its answer is the blow it turns away and what
+	 * follows it (DECISIONS, D61).
+	 */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 0, Units = "s"))
+	float PressureSeconds = 0.8f;
+
+	/** Once the pressure stops the boss takes its turn no later than this. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 0, Units = "s"))
+	float PressureAnswerDelay = 0.3f;
+
+	/** Blows in a row the boss takes on its guard before it turns the next one away: while its posture is whole, and once it is worn. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 1))
+	int32 BlowsBeforeAnswer = 2;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 1))
+	int32 BlowsBeforeAnswerWorn = 3;
+
+	/** Having turned a blow away the boss strikes at once, or, this often and always when worn, leaps back to come in from a distance. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 0, ClampMax = 1))
+	float StepBackChance = 0.3f;
+
+	/** A worn boss that has leapt back stays out this long to let its posture run down, unless it is pressed again. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 0, Units = "s"))
+	float BreatherSeconds = 2.f;
+
+	/** The leap back needs this much clear floor behind the boss. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Pressure", meta = (ClampMin = 0, Units = "cm"))
+	float StepBackRoom = 750.f;
 
 	/** The first seconds of a fight: only the attacks marked for the opening (simple, long wind-ups). */
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "s"))
@@ -167,6 +201,9 @@ private:
 	float ActionElapsed() const;
 	void HandleHitTaken(const FHitResolution& Resolution);
 	void RestartPause();
+	bool IsUnderPressure() const;
+	bool IsWorn() const;
+	bool HasRoomBehind() const;
 	void WatchTarget(UCombatComponent* TargetCombat);
 	void SetPerilousSignal(bool bOn);
 	const FBossAttackRule* FindRule(const UActionData* Action) const;
@@ -178,6 +215,14 @@ private:
 	bool bWasActing = false;
 	bool bTargetWasBroken = false;
 	bool bCounterPending = false;
+	/** The boss turned a blow away and will leap back instead of striking. */
+	bool bStepBackPending = false;
+	/** It has leapt back: what comes next is an attack that covers the ground it made. */
+	bool bFromDistance = false;
+	/** It leapt back because its posture was worn: it waits at a distance before it comes back in. */
+	bool bBreathing = false;
+	double LastStruckTime = -1.e9;
+	int32 AnswerCounts[3] = {};
 	int32 AttackSerial = 0;
 	int32 Phase = 1;
 	double FightStartTime = 0.0;

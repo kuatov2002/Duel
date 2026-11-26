@@ -68,6 +68,10 @@ void ADuelBossCharacter::BeginPlay()
 		RecentAttacks.Reset();
 		RecentBlows.Reset();
 		++NumRestarts;
+		LastStruckTime = -1.e9;
+		bStepBackPending = false;
+		bFromDistance = false;
+		bBreathing = false;
 		PlannedLink = nullptr;
 		SeamTime = -1.f;
 		Combat->bSeriesGoesOn = false;
@@ -150,6 +154,23 @@ void ADuelBossCharacter::WatchTarget(UCombatComponent* TargetCombat)
 	});
 }
 
+bool ADuelBossCharacter::IsUnderPressure() const
+{
+	return GetWorld()->GetTimeSeconds() - LastStruckTime < PressureSeconds;
+}
+
+bool ADuelBossCharacter::IsWorn() const
+{
+	return Combat->GetPosture() >= WornPosture * Combat->GetData().MaxPosture;
+}
+
+bool ADuelBossCharacter::HasRoomBehind() const
+{
+	FHitResult Hit;
+	const FVector From = GetActorLocation();
+	return !GetWorld()->LineTraceSingleByChannel(Hit, From, From - GetActorForwardVector().GetSafeNormal2D() * StepBackRoom, ECC_WorldStatic, FCollisionQueryParams(NAME_None, false, this));
+}
+
 void ADuelBossCharacter::RestartPause()
 {
 	const float Scale = Phase >= 2 ? Phase2PauseScale : 1.f;
@@ -170,11 +191,20 @@ void ADuelBossCharacter::HandleHitTaken(const FHitResolution& Resolution)
 		SetPerilousSignal(false);
 		return;
 	}
+	if (Resolution.Outcome != EHitOutcome::Avoided)
+	{
+		LastStruckTime = GetWorld()->GetTimeSeconds();
+	}
 	if (Resolution.bAutoDeflected)
 	{
-		// Turn taking (REFERENCE_SPEC, E): having deflected by rule, the boss answers at once.
+		// Turn taking (REFERENCE_SPEC, E): having deflected by rule, the boss answers at once, and
+		// in one of two ways the player can tell apart at a glance (RESEARCH, 6): the quick blow, or
+		// the leap back that lets a worn posture breathe and makes room for a lunge.
 		PauseLeft = CounterDelay;
-		bCounterPending = true;
+		bStepBackPending = Combat->GetData().StepBackAction && HasRoomBehind() && (IsWorn() || Random.FRand() < StepBackChance);
+		bCounterPending = !bStepBackPending;
+		bBreathing = bStepBackPending && IsWorn();
+		++AnswerCounts[bStepBackPending ? 1 : 0];
 	}
 }
 
@@ -221,7 +251,7 @@ const UActionData* ADuelBossCharacter::PickAttack(float Distance, float Angle)
 	float Total = 0.f;
 	for (const FBossAttackRule& Rule : D.AttackRules)
 	{
-		if (!Rule.Action || (Rule.Phase != 0 && Rule.Phase != Phase) || (bOpening && !Rule.bOpening))
+		if (!Rule.Action || (Rule.Phase != 0 && Rule.Phase != Phase) || Rule.bCounter != bCounterPending || (bOpening && !Rule.bOpening && !Rule.bCounter))
 		{
 			continue;
 		}
@@ -231,14 +261,15 @@ const UActionData* ADuelBossCharacter::PickAttack(float Distance, float Angle)
 		}
 		float Weight = Rule.Weight;
 		// Never the same attack twice in a row; one used twice in the last four is rarer still.
-		if (RecentAttacks.Num() > 0 && RecentAttacks.Last() == Rule.Action)
+		// The counter is exempt: it is the same blow every time, and that is the point of it.
+		if (RecentAttacks.Num() > 0 && RecentAttacks.Last() == Rule.Action && !Rule.bCounter)
 		{
 			continue;
 		}
 		const int32 Uses = Algo::Count(RecentAttacks, Rule.Action.Get());
 		Weight /= 1.f + 2.f * Uses;
 		// The player's habits, answered (CombatDesign 9.4).
-		if (bHealing && Rule.bCloser) { Weight *= 8.f; }
+		if ((bHealing || bFromDistance) && Rule.bCloser) { Weight *= 8.f; }
 		if (bTurtle && Rule.bGuardBreaker) { Weight *= 6.f; }
 		if ((bGuardSpam || bDodgeSpam) && Rule.bDelayed) { Weight *= 5.f; }
 		Candidates.Add({ &Rule, Weight });
@@ -410,6 +441,7 @@ void ADuelBossCharacter::StartAttack(const UActionData* Attack, bool bChained)
 	}
 	++AttackSerial;
 	bCounterPending = false;
+	bFromDistance = false;
 	bTargetHealing = false;
 	if (!bChained)
 	{
@@ -504,6 +536,11 @@ void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 	{
 		return;
 	}
+	if (Action == Combat->GetData().StepBackAction)
+	{
+		// Leaping away: neither attacking nor open.
+		return;
+	}
 	if (!IsAttack(Action))
 	{
 		// Thrown back or staggered: open.
@@ -586,9 +623,16 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	if (bWasActing)
 	{
 		bWasActing = false;
-		if (!bCounterPending)
+		if (!bCounterPending && !bStepBackPending)
 		{
 			RestartPause();
+		}
+		if (bFromDistance)
+		{
+			// The room it made is used at once (RESEARCH, 27), unless it was made to breathe: then the
+			// boss stays out, and whether its posture runs down is up to the player (RESEARCH, 21).
+			PauseLeft = bBreathing ? BreatherSeconds : FMath::Min(PauseLeft, PressureAnswerDelay);
+			bBreathing = false;
 		}
 	}
 	TurnTowards(ToTarget, IdleTurnRate, DeltaTime);
@@ -605,10 +649,34 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 		PauseLeft = FMath::Min(PauseLeft, CounterDelay);
 	}
 	PauseLeft -= DeltaTime;
+	// Under the opponent's blade the boss holds its guard and waits for the blow it can turn away:
+	// pressing it keeps the turn, and the moment the pressure stops the turn is the boss's.
+	Combat->SetAutoDeflectAfterHits(IsWorn() ? BlowsBeforeAnswerWorn : BlowsBeforeAnswer);
+	if (bCounterPending && Now - LastStruckTime > 1.5)
+	{
+		// The opponent got away before the answer could reach it.
+		bCounterPending = false;
+		RestartPause();
+	}
+	if (IsUnderPressure() && !bCounterPending && !bStepBackPending)
+	{
+		PauseLeft = FMath::Max(PauseLeft, PressureAnswerDelay);
+		StrafeUntil = Now;
+	}
+	if (bStepBackPending && PauseLeft <= 0.f)
+	{
+		bStepBackPending = false;
+		bFromDistance = true;
+		Combat->SetMoveIntent(FVector2D::ZeroVector);
+		Combat->HoldGuard(false);
+		Combat->StartAction(Combat->GetData().StepBackAction);
+		return;
+	}
 
 	// Movement: close in when far; inside reach, stand on guard or circle (the clips carry the travel).
 	FVector2D Intent = FVector2D::ZeroVector;
-	if (Distance > EngageDistance * GetActorScale3D().X * 0.85f && !(bTargetHealing && PauseLeft <= 0.f))
+	// Having leapt back it holds the distance it made until its next attack.
+	if (Distance > EngageDistance * GetActorScale3D().X * 0.85f && !(bTargetHealing && PauseLeft <= 0.f) && !(bFromDistance && PauseLeft > 0.f))
 	{
 		Intent = FVector2D(0.f, 1.f);
 	}
@@ -631,6 +699,7 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	{
 		if (const UActionData* Attack = PickAttack(Distance / GetActorScale3D().X, Angle))
 		{
+			AnswerCounts[2] += IsUnderPressure() && !bCounterPending ? 1 : 0;
 			StartAttack(Attack);
 		}
 		else if (Distance <= EngageDistance)

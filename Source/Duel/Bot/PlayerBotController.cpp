@@ -489,6 +489,8 @@ void APlayerBotController::WriteSummary()
 	for (TActorIterator<ADuelBossCharacter> It(GetWorld()); It; ++It)
 	{
 		// At each cut of a series: went on / stopped, by what the blow before it did.
+		const int32* Answers = It->GetAnswerCounts();
+		Detail += FString::Printf(TEXT("\npressure_answers: counter=%d step_back=%d by_the_clock=%d"), Answers[0], Answers[1], Answers[2]);
 		const int32* Cuts = It->GetCutCounts();
 		Detail += FString::Printf(TEXT("\nseries_cuts: evaded=%d/%d deflected=%d/%d guarded=%d/%d landed=%d/%d"), Cuts[0], Cuts[1], Cuts[2], Cuts[3], Cuts[4], Cuts[5], Cuts[6], Cuts[7]);
 	}

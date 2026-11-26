@@ -589,10 +589,10 @@ def cut_time(name):
     return clip(B + CUTS[name]).get_play_length() + SHIFT[name]
 
 
-def rule(action, lo, hi, weight=1.0, phase=0, opening=False, closer=False, breaker=False, delayed=False, angle=60.0):
+def rule(action, lo, hi, weight=1.0, phase=0, opening=False, closer=False, breaker=False, delayed=False, angle=60.0, counter=False):
     r = unreal.BossAttackRule()
     for key, value in (('action', action), ('min_range', lo), ('max_range', hi), ('weight', weight), ('phase', phase), ('opening', opening),
-                       ('closer', closer), ('guard_breaker', breaker), ('delayed', delayed), ('max_angle', angle)):
+                       ('closer', closer), ('guard_breaker', breaker), ('delayed', delayed), ('max_angle', angle), ('counter', counter)):
         r.set_editor_property(key, value)
     return r
 
@@ -615,6 +615,8 @@ RULES = [
     rule(LEADS['BossCharge'], 0, 450, 0.9, breaker=True, delayed=True),
     # From any distance: up close the dash has nowhere to go and the cut comes at once (the bodies do not overlap).
     rule(A['BossSweep'], 0, 1000, 0.9, closer=True),
+    # The answer to a blow turned away (DECISIONS, D61): always this cut, the quickest in the pack.
+    rule(A['BossQuick'], 0, 420, 1.0, counter=True),
 ]
 # How it may go on: the author's own joins (Scripts/Editor/MeasureReach.py's companion measure of the
 # seams: 0 to 6 cm between the end of one cut and the first frame of the next).
@@ -653,6 +655,8 @@ for seq in fall:
     fall_pieces.append(straight(seq, at=at))
     at = fall_pieces[-1][1][-1][0]
 boss_life_lost = make_montage('BossLifeLost', fall_pieces, [], 0.1, 0.3)
+# The leap back, whole: the pack's own dodge.
+boss_step_back = make_action('BossStepBack', make_montage('BossStepBack', [straight(clip(B + 'Dodge_B'))], [], 0.1, 0.2), 'State.Dodging')
 boss_death = plain_montage('BossDeath', clip(B + 'Die_1'), 1.0, 0.1, 0.0)
 
 
@@ -685,6 +689,7 @@ for key, value in (
         ('weapon_base_socket', 'GreatSwordBase'), ('weapon_mid_socket', 'GreatSwordMid'), ('weapon_tip_socket', 'GreatSwordTip'), ('weapon_trace_radius', 14.0),
         ('anim_set', boss_set),
         ('attack_set', list(A.values())), ('lead_ins', list(LEADS.values())), ('attack_rules', RULES), ('links', LINKS),
+        ('step_back_action', boss_step_back),
         ('guard_hit_montage', boss_guard_hit), ('deflect_montage', boss_deflect), ('posture_break_montage', boss_break),
         ('death_montage', boss_death), ('life_lost_montage', boss_life_lost),
         # A blow that lands shows the pack's hit clip but locks nothing: the boss is not stun-locked by a

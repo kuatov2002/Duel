@@ -57,6 +57,10 @@ struct FBossAttackRule
 	/** Wind-up long or delayed: the answer to presses and dodges thrown out of habit. */
 	UPROPERTY(EditAnywhere, Category = "Attack")
 	bool bDelayed = false;
+
+	/** The quick blow that follows a blow the AI turned away, and nothing else: never picked by the clock. */
+	UPROPERTY(EditAnywhere, Category = "Attack")
+	bool bCounter = false;
 };
 
 /**
@@ -164,6 +168,10 @@ public:
 	/** How the AI's attacks join into series. */
 	UPROPERTY(EditAnywhere, Category = "Actions")
 	TArray<FBossLink> Links;
+
+	/** The leap back out of the opponent's reach: the AI's other answer to pressure, and how it makes room for a lunge. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TObjectPtr<UActionData> StepBackAction;
 
 	/**
 	 * The answer to a perilous thrust (CombatDesign 2.6): a dodge into it turns into this action,
