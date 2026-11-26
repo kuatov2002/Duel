@@ -23,9 +23,9 @@ for profile in ('Perfect', 'Presser', 'Good', 'Deflector', 'Masher', 'Spammer', 
     print('%s: attempts %s, wins %s, deaths %s, %.0f s per attempt, heals %s' % (
         profile, attempts, head.get('wins'), head.get('deaths'), int(head.get('seconds', 0)) / max(attempts, 1), head.get('heals')))
     print('  answers: deflect %s, block %s, jump %s, dodge %s, counter %s, avoided %s' % tuple(head.get(k) for k in ('deflect', 'block', 'jump', 'dodge', 'counter', 'avoided')))
-    extra = [line for line in text.splitlines() if line.startswith('own_blows')]
-    if extra:
-        print('  ' + extra[0])
+    extra = [line for line in text.splitlines() if line.startswith('own_blows') or line.startswith('series_cuts')]
+    for line in extra:
+        print('  ' + line)
     total_deaths = sum(deaths.values())
     if total_deaths:
         worst = max(deaths.items(), key=lambda kv: kv[1])

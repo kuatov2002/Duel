@@ -486,6 +486,12 @@ void APlayerBotController::WriteSummary()
 	{
 		Detail += FString::Printf(TEXT(" %s=%d"), *Pair.Key.ToString(), Pair.Value);
 	}
+	for (TActorIterator<ADuelBossCharacter> It(GetWorld()); It; ++It)
+	{
+		// At each cut of a series: went on / stopped, by what the blow before it did.
+		const int32* Cuts = It->GetCutCounts();
+		Detail += FString::Printf(TEXT("\nseries_cuts: evaded=%d/%d deflected=%d/%d guarded=%d/%d landed=%d/%d"), Cuts[0], Cuts[1], Cuts[2], Cuts[3], Cuts[4], Cuts[5], Cuts[6], Cuts[7]);
+	}
 	Detail += TEXT("\nattack_seconds:");
 	for (TActorIterator<ADuelBossCharacter> It(GetWorld()); It; ++It)
 	{

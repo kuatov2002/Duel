@@ -45,6 +45,12 @@ public:
 	/** 1, or 2 after the first deathblow. */
 	int32 GetPhase() const { return Phase; }
 
+	/**
+	 * How the series went at their cuts, for the bot report: by what the blow before the cut did
+	 * (evaded, deflected, guarded, landed), how often the boss went on and how often it stopped.
+	 */
+	const int32* GetCutCounts() const { return &CutCounts[0][0]; }
+
 	/** Seconds spent in each attack (by attack id) since the start: how much of the fight each series takes. */
 	const TMap<FName, float>& GetAttackSeconds() const { return AttackSeconds; }
 
@@ -86,6 +92,35 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 1))
 	int32 MaxChainLength = 4;
 
+	/** Added to the chance to go on against an opponent who only blocks, and taken off it when the boss's own posture is worn. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float PassiveChainBonus = 0.25f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float WornChainPenalty = 0.25f;
+
+	/** The boss's posture, as a share of the bar, from which it counts as worn: shorter series, a longer turn for the opponent. */
+	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, ClampMax = 1))
+	float WornPosture = 0.6f;
+
+	/**
+	 * A last blow that was only blocked, or that landed, has not cost the boss its turn: this is how
+	 * likely it presses on anyway, and how likely when the opponent's guard is close to breaking.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float PressChance = 0.45f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float PressChanceNearBreak = 0.8f;
+
+	/**
+	 * The first stretch of a fight keeps to the series the player can learn; the links that break
+	 * the habit (a thrust where the overhead used to come, the held blow) wait this long, unless the
+	 * player gives the boss a reason sooner by only blocking.
+	 */
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, Units = "s"))
+	float VarietySeconds = 90.f;
+
 	/** Further than this from the opponent a series goes on only by a link that covers ground. Centre to centre, before the body's scale. */
 	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, Units = "cm"))
 	float ChainReach = 380.f;
@@ -112,8 +147,20 @@ protected:
 private:
 	const UActionData* PickAttack(float Distance, float Angle);
 	void StartAttack(const UActionData* Attack, bool bChained = false);
-	/** The way the series goes on out of this attack, or null: the clip runs out into its recovery. */
-	const FBossLink* PlanNext(const UActionData* Attack);
+	/** The ways on out of an attack in this phase. */
+	void WaysOutOf(const UActionData* Attack, TArray<const FBossLink*, TInlineAllocator<8>>& Out) const;
+	/** Whether the boss means to go on after the blow it is starting. Settled before the blow lands. */
+	bool RollGoOn();
+	/** At the cut, knowing what the blow did: the way on, or null to let the clip run out. */
+	const FBossLink* ChooseWay(float Distance);
+	/** What became of the blow of the current attack: nothing answers for one that met no one. */
+	enum class EBlow : uint8 { Evaded, Deflected, Guarded, Landed };
+	EBlow LastBlow() const;
+	/** The opponent has been taking blows on a held guard instead of answering them. */
+	bool IsTargetPassive() const;
+	/** The teaching seconds of the first fight of a session. */
+	bool IsOpening() const;
+	static const FBossLink* PickByWeight(const TArray<const FBossLink*, TInlineAllocator<8>>& Ways, const TArray<float, TInlineAllocator<8>>& Weights, FRandomStream& Random);
 	/** An attack or a lead-in to one, as opposed to a reaction. */
 	bool IsAttack(const UActionData* Action) const;
 	/** Seconds since the current action began, on the boss's own clock. */
@@ -135,9 +182,22 @@ private:
 	int32 Phase = 1;
 	double FightStartTime = 0.0;
 
-	/** The series in progress: the link planned out of the current attack, and how many blows it has thrown. */
+	/**
+	 * The series in progress. The attack it is at; the cut at which it may go on (negative: none, or
+	 * already decided); whether the boss means to go on; the link already fixed for a lead-in; and how
+	 * many blows the series has thrown.
+	 */
+	const UActionData* SeriesAttack = nullptr;
+	float SeamTime = -1.f;
+	bool bGoesOn = false;
 	const FBossLink* PlannedLink = nullptr;
 	int32 ChainLength = 0;
+	/** What the opponent did with the boss's blows, newest last; and which attack the newest belongs to. */
+	TArray<EHitOutcome, TInlineAllocator<4>> RecentBlows;
+	int32 BlowSerial = INDEX_NONE;
+	int32 CutCounts[4][2] = {};
+	/** Fights restarted since the map began. */
+	int32 NumRestarts = 0;
 	/** Past this many seconds of the current attack with nothing new begun, the series is over and the boss is open. */
 	float OpenAfter = 0.f;
 
