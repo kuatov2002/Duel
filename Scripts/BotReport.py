@@ -11,7 +11,7 @@ import sys
 
 root = sys.argv[1] if len(sys.argv) > 1 else os.path.join('Saved', 'Telemetry')
 SERIES_EXTRA = ('Repelled', 'Flinch', 'HitReact')
-for profile in ('Perfect', 'Good', 'Spammer', 'Turtle', 'Roller'):
+for profile in ('Perfect', 'Presser', 'Good', 'Deflector', 'Masher', 'Spammer', 'Turtle', 'Roller'):
     path = os.path.join(root, profile + '_detail.txt')
     if not os.path.exists(path):
         continue
@@ -23,6 +23,9 @@ for profile in ('Perfect', 'Good', 'Spammer', 'Turtle', 'Roller'):
     print('%s: attempts %s, wins %s, deaths %s, %.0f s per attempt, heals %s' % (
         profile, attempts, head.get('wins'), head.get('deaths'), int(head.get('seconds', 0)) / max(attempts, 1), head.get('heals')))
     print('  answers: deflect %s, block %s, jump %s, dodge %s, counter %s, avoided %s' % tuple(head.get(k) for k in ('deflect', 'block', 'jump', 'dodge', 'counter', 'avoided')))
+    extra = [line for line in text.splitlines() if line.startswith('own_blows')]
+    if extra:
+        print('  ' + extra[0])
     total_deaths = sum(deaths.values())
     if total_deaths:
         worst = max(deaths.items(), key=lambda kv: kv[1])
