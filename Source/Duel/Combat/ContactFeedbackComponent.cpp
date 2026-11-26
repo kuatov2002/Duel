@@ -96,7 +96,7 @@ void UContactFeedbackComponent::React(const FDeflectEvent& Event)
 	const bool bDeflected = bPerfect || Event.Grade == EHitOutcome::LateDeflect;
 	// The last blow of a series deflected, or any blow the defender turned away by rule, ends the
 	// attacker's turn (REFERENCE_SPEC, C and E). Blows in the middle of a series go on.
-	if (bDeflected && (Event.bAutoDeflected || Event.bLastOfSeries) && !Combat->IsDead() && !Combat->IsPostureBroken())
+	if (bDeflected && (Event.bAutoDeflected || (Event.bLastOfSeries && !Combat->bSeriesGoesOn)) && !Combat->IsDead() && !Combat->IsPostureBroken())
 	{
 		if (const UActionData* Repelled = Combat->GetData().RepelledAction)
 		{

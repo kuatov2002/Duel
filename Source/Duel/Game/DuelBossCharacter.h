@@ -8,6 +8,7 @@
 class UActionData;
 class UCombatComponent;
 struct FBossAttackRule;
+struct FBossLink;
 struct FHitResolution;
 
 /**
@@ -18,6 +19,10 @@ struct FHitResolution;
  * distance or circle it, guard while standing, and when the pause runs out pick an attack by the
  * data's rules (range, angle, phase, opening, no repeats) with the player's habits weighed in.
  * Everything about an attack itself (wind-up, blows, tracking, super armor, recovery) is in its montage.
+ *
+ * An attack is one clip of the pack. A series is made as it goes (DECISIONS, D59): where the pack's
+ * author cut the clip to join the next, the boss either starts that next clip or lets this one
+ * run out into its recovery.
  */
 UCLASS()
 class DUEL_API ADuelBossCharacter : public ADuelFighter, public IBossTelegraphSource
@@ -68,6 +73,23 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Boss", meta = (ClampMin = 0, Units = "cm"))
 	float EngageDistance = 420.f;
 
+	/** How likely the boss is to go on after a blow that can be followed, in each phase; each further blow is less likely. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float ChainChance = 0.55f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float ChainChancePhase2 = 0.75f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, ClampMax = 1))
+	float ChainDecay = 0.8f;
+
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 1))
+	int32 MaxChainLength = 4;
+
+	/** Further than this from the opponent a series goes on only by a link that covers ground. Centre to centre, before the body's scale. */
+	UPROPERTY(EditAnywhere, Category = "Boss|Series", meta = (ClampMin = 0, Units = "cm"))
+	float ChainReach = 380.f;
+
 	/** The boss starts no attacks of its own and only answers a blow it deflected (-BossPassive). */
 	UPROPERTY(EditAnywhere, Category = "Boss")
 	bool bPassive = false;
@@ -89,7 +111,13 @@ protected:
 
 private:
 	const UActionData* PickAttack(float Distance, float Angle);
-	void StartAttack(const UActionData* Attack);
+	void StartAttack(const UActionData* Attack, bool bChained = false);
+	/** The way the series goes on out of this attack, or null: the clip runs out into its recovery. */
+	const FBossLink* PlanNext(const UActionData* Attack);
+	/** An attack or a lead-in to one, as opposed to a reaction. */
+	bool IsAttack(const UActionData* Action) const;
+	/** Seconds since the current action began, on the boss's own clock. */
+	float ActionElapsed() const;
 	void HandleHitTaken(const FHitResolution& Resolution);
 	void RestartPause();
 	void WatchTarget(UCombatComponent* TargetCombat);
@@ -106,6 +134,12 @@ private:
 	int32 AttackSerial = 0;
 	int32 Phase = 1;
 	double FightStartTime = 0.0;
+
+	/** The series in progress: the link planned out of the current attack, and how many blows it has thrown. */
+	const FBossLink* PlannedLink = nullptr;
+	int32 ChainLength = 0;
+	/** Past this many seconds of the current attack with nothing new begun, the series is over and the boss is open. */
+	float OpenAfter = 0.f;
 
 	/** Last attacks started, newest last: no repeats, and the same series not three times in a few. */
 	TArray<const UActionData*, TInlineAllocator<4>> RecentAttacks;

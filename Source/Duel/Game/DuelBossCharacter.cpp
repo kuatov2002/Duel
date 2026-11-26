@@ -66,6 +66,8 @@ void ADuelBossCharacter::BeginPlay()
 		Phase = 1;
 		FightStartTime = GetWorld()->GetTimeSeconds();
 		RecentAttacks.Reset();
+		PlannedLink = nullptr;
+		Combat->bSeriesGoesOn = false;
 		SetPerilousSignal(false);
 		RestartPause();
 	});
@@ -258,7 +260,62 @@ const UActionData* ADuelBossCharacter::PickAttack(float Distance, float Angle)
 	return Candidates.Last().Rule->Action;
 }
 
-void ADuelBossCharacter::StartAttack(const UActionData* Attack)
+bool ADuelBossCharacter::IsAttack(const UActionData* Action) const
+{
+	const UCombatantData& D = Combat->GetData();
+	return Action && (D.AttackSet.Contains(Action) || D.LeadIns.Contains(Action));
+}
+
+float ADuelBossCharacter::ActionElapsed() const
+{
+	const UActionData* Action = Combat->GetCurrentAction();
+	const UAnimInstance* Anim = GetMesh()->GetAnimInstance();
+	return Action && Anim ? (Anim->Montage_GetPosition(Action->Montage) - Action->MontageStartTime) / Action->PlayRate : 0.f;
+}
+
+const FBossLink* ADuelBossCharacter::PlanNext(const UActionData* Attack)
+{
+	TArray<const FBossLink*, TInlineAllocator<8>> Ways;
+	bool bCertain = false;
+	for (const FBossLink& Link : Combat->GetData().Links)
+	{
+		if (Link.From == Attack && Link.To && (Link.Phase == 0 || Link.Phase == Phase))
+		{
+			Ways.Add(&Link);
+			bCertain |= Link.bCertain;
+		}
+	}
+	if (Ways.Num() == 0)
+	{
+		return nullptr;
+	}
+	if (!bCertain)
+	{
+		// The opening seconds teach single blows; after them every blow that can be followed is a question.
+		const bool bOpening = GetWorld()->GetTimeSeconds() - FightStartTime < OpeningSeconds;
+		const float GoOn = (Phase >= 2 ? ChainChancePhase2 : ChainChance) * FMath::Pow(ChainDecay, FMath::Max(0, ChainLength - 1));
+		if (bOpening || ChainLength >= MaxChainLength || Random.FRand() >= GoOn)
+		{
+			return nullptr;
+		}
+	}
+	float Total = 0.f;
+	for (const FBossLink* Way : Ways)
+	{
+		Total += Way->bCertain == bCertain ? Way->Weight : 0.f;
+	}
+	float Roll = Random.FRand() * Total;
+	for (const FBossLink* Way : Ways)
+	{
+		if (Way->bCertain == bCertain && (Roll -= Way->Weight) <= 0.f)
+		{
+			return Way;
+		}
+	}
+	return Ways.Last();
+}
+
+void ADuelBossCharacter::StartAttack(const UActionData* Attack, bool bChained)
 {
 	TArray<FVector2f> Windows;
 	Attack->GetHitWindows(Windows);
@@ -272,15 +329,36 @@ void ADuelBossCharacter::StartAttack(const UActionData* Attack)
 	++AttackSerial;
 	bCounterPending = false;
 	bTargetHealing = false;
-	RecentAttacks.Add(Attack);
-	if (RecentAttacks.Num() > 4)
+	if (!bChained)
 	{
-		RecentAttacks.RemoveAt(0);
+		ChainLength = 0;
+		RecentAttacks.Add(Attack);
+		if (RecentAttacks.Num() > 4)
+		{
+			RecentAttacks.RemoveAt(0);
+		}
 	}
+	ChainLength += StrikeTimes.Num() > 0 ? 1 : 0;
 	Combat->SetMoveIntent(FVector2D::ZeroVector);
 	Combat->HoldGuard(false);
 	Combat->StartAction(Attack);
-	if (Attack->Hit.PerilousType != EPerilousType::None)
+
+	// Whether this blow is the last is settled before it lands: a last blow deflected throws the boss
+	// back, one in the middle of a series does not (UContactFeedbackComponent::React).
+	PlannedLink = PlanNext(Attack);
+	Combat->bSeriesGoesOn = PlannedLink != nullptr;
+	OpenAfter = 0.f;
+	for (const FBossLink& Link : Combat->GetData().Links)
+	{
+		if (Link.From == Attack && (Link.Phase == 0 || Link.Phase == Phase))
+		{
+			// A little past the cut: by then a watching player has seen that no new wind-up began.
+			OpenAfter = FMath::Max(OpenAfter, Link.At + 0.1f);
+		}
+	}
+	// The signal comes with the wind-up; for a blow released out of a hold, with the hold.
+	const bool bLeadsToPerilous = StrikeTimes.Num() == 0 && PlannedLink && PlannedLink->To->Hit.PerilousType != EPerilousType::None;
+	if (Attack->Hit.PerilousType != EPerilousType::None || bLeadsToPerilous)
 	{
 		SetPerilousSignal(true);
 	}
@@ -332,7 +410,7 @@ void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 	{
 		return;
 	}
-	if (!Combat->GetData().AttackSet.Contains(Action))
+	if (!IsAttack(Action))
 	{
 		// Thrown back or staggered: open.
 		Out.bRecovering = true;
@@ -346,7 +424,8 @@ void ADuelBossCharacter::GetTelegraph(FBossTelegraph& Out) const
 	{
 		++Out.NextStrike;
 	}
-	Out.bRecovering = Out.NextStrike == StrikeEnds.Num();
+	// Open once its blow is thrown and the moment it could have gone on has passed. A lead-in is never open.
+	Out.bRecovering = StrikeEnds.Num() > 0 && Out.NextStrike == StrikeEnds.Num() && Out.Elapsed >= OpenAfter;
 }
 
 void ADuelBossCharacter::Tick(float DeltaTime)
@@ -380,6 +459,24 @@ void ADuelBossCharacter::Tick(float DeltaTime)
 	const FVector ToTarget = Target->GetActorLocation() - GetActorLocation();
 	const float Distance = ToTarget.Size2D();
 	const float Angle = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(GetActorForwardVector().GetSafeNormal2D(), ToTarget.GetSafeNormal2D()), -1.0, 1.0)));
+
+	if (PlannedLink && Combat->GetCurrentAction() != PlannedLink->From)
+	{
+		// Thrown back, broken or cut short: the series is over.
+		PlannedLink = nullptr;
+		Combat->bSeriesGoesOn = false;
+	}
+	if (PlannedLink && ActionElapsed() >= PlannedLink->At)
+	{
+		const FBossLink* Link = PlannedLink;
+		PlannedLink = nullptr;
+		Combat->bSeriesGoesOn = false;
+		// An opponent who stepped out of the series is followed only by a blow that covers the ground.
+		if (Link->bCertain || Link->bChase || Distance <= ChainReach * GetActorScale3D().X)
+		{
+			StartAttack(Link->To, true);
+		}
+	}
 
 	if (Combat->IsActionActive())
 	{

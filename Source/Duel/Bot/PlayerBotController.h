@@ -16,6 +16,7 @@ enum class EBotStyle : uint8
 	Spammer, // mashes guard without looking at the attack
 	Turtle,  // holds guard forever
 	Roller,  // dodges whenever an attack comes, never guards
+	Masher,  // attacks whenever the boss is in reach and never defends
 	Scripted // presses a fixed list of buttons at fixed times, for captures (-BotScript=<name>)
 };
 
@@ -39,6 +40,8 @@ struct FBotProfile
 	bool bKnowsPerilous = false;
 	/** Heals when low. */
 	bool bHeals = false;
+	/** Attacks the boss's guard between its attacks too, not only its recoveries: holds the turn by pressure. */
+	bool bPresses = false;
 };
 
 /**
@@ -120,5 +123,15 @@ private:
 	int32 AnswerCounts[5] = {}; // deflect press, block, jump, dodge, counter
 	int32 NumAvoided = 0;
 	int32 NumHeals = 0;
+	/** The bot's own blows on the boss: on its guard, on its body, turned away by rule. */
+	int32 BlowsOnGuard = 0;
+	int32 BlowsOnBody = 0;
+	int32 BlowsDeflected = 0;
+	/** The boss opened by a full posture bar, and by an empty health bar. */
+	int32 BreaksByPosture = 0;
+	int32 BreaksByHealth = 0;
+	/** Seconds the boss spent winding up and striking, recovering, standing on guard, and moving or waiting. */
+	double BossSeconds[4] = {};
+	float MaxOwnPosture = 0.f;
 	TMap<FName, int32> DeathsByAttack;
 };

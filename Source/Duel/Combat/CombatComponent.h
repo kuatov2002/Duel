@@ -113,6 +113,18 @@ public:
 	void ReceiveDeathblow(UCombatComponent* By);
 
 	int32 GetLivesLeft() const { return LivesLeft; }
+
+	/**
+	 * How many hits in a row this fighter takes before it turns the next one away, in place of the
+	 * data's AutoDeflectAfterHits. For an AI that chooses the number by its own state; negative = the data's.
+	 */
+	void SetAutoDeflectAfterHits(int32 Hits) { AutoDeflectOverride = Hits; }
+
+	/**
+	 * Set by an AI whose current blow is not its last: deflecting that blow does not throw the
+	 * fighter back (REFERENCE_SPEC, C: blows in the middle of a series go on).
+	 */
+	bool bSeriesGoesOn = false;
 	int32 GetHealChargesLeft() const { return HealChargesLeft; }
 
 	/** Plays a pose or reaction that is not an action: it locks nothing and is skipped while an action runs. */
@@ -224,6 +236,7 @@ private:
 	int32 HealChargesLeft = 0;
 
 	int32 HitsTakenInARow = 0;
+	int32 AutoDeflectOverride = -1;
 	double LastHitTakenGameTime = -1.e9;
 	/** Real time at which the deathblow slow motion this component started must end. 0 = none. */
 	double SlowMotionEndRealTime = 0.0;

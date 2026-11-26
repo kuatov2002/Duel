@@ -37,7 +37,8 @@ enum class EPerilousType : uint8
 {
 	None,
 	Thrust, // cannot be guarded; deflect still works as the fallback answer
-	Sweep   // cannot be guarded or deflected
+	Sweep,  // low: cannot be guarded or deflected; a fighter in the air is over it
+	Crush   // too heavy to guard or deflect, and it comes from above: only stepping out of its line answers it
 };
 
 /** Everything the defender needs to know about a hit. Passed by value, no UDamageType. */

@@ -30,6 +30,8 @@ namespace
 	/** Attack presses are sent while the boss is this close, one tap per interval. */
 	constexpr float AttackDistance = 240.f;
 	constexpr float AttackTapInterval = 0.2f;
+	/** A dodge is pressed this long before the blade: the blow then falls inside the step's invulnerable frames (2 to 10). */
+	constexpr float DodgeLead = 0.1f;
 
 	const FBotProfile* FindProfile(const FString& Name)
 	{
@@ -42,6 +44,12 @@ namespace
 			{ TEXT("Spammer"), EBotStyle::Spammer, 0.f, 0.f, 0.f, 0.f, true },
 			{ TEXT("Turtle"), EBotStyle::Turtle, 0.f, 0.f, 0.f, 0.f, true },
 			{ TEXT("Roller"), EBotStyle::Roller, 0.25f, 0.035f, 0.07f, 0.075f, true },
+			// One-tactic probes: none of them may win a fight (Docs/DESIGN_GAP.md).
+			// Deflects everything with perfect timing and knows no other answer.
+			{ TEXT("Deflector"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f, true, 0.f, false, true },
+			{ TEXT("Masher"), EBotStyle::Masher, 0.f, 0.f, 0.f, 0.f, true },
+			// The Perfect bot that also keeps hitting the boss's guard between its attacks.
+			{ TEXT("Presser"), EBotStyle::Timed, 0.f, 0.f, 0.f, 0.075f, true, 0.f, true, true, true },
 			{ TEXT("Script"), EBotStyle::Scripted, 0.f, 0.f, 0.f, 0.f },
 		};
 		for (const FBotProfile& Candidate : Profiles)
@@ -178,7 +186,16 @@ void APlayerBotController::OnPossess(APawn* InPawn)
 		{
 			continue;
 		}
-		BossCombat->OnPostureBroken.AddWeakLambda(this, [this]() { ++NumBossBreaks; });
+		BossCombat->OnPostureBroken.AddWeakLambda(this, [this, BossCombat]()
+		{
+			++NumBossBreaks;
+			++(BossCombat->GetPosture() >= BossCombat->GetData().MaxPosture ? BreaksByPosture : BreaksByHealth);
+		});
+		BossCombat->OnHitResolved.AddWeakLambda(this, [this](const FHitResolution& Resolution)
+		{
+			++(Resolution.bAutoDeflected || Resolution.Outcome == EHitOutcome::PerfectDeflect ? BlowsDeflected
+				: Resolution.Outcome == EHitOutcome::Guard ? BlowsOnGuard : BlowsOnBody);
+		});
 		BossCombat->OnLifeLost.AddWeakLambda(this, [this]()
 		{
 			if (FirstPhaseSeconds < 0.0)
@@ -281,10 +298,14 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 			PerceivedTime += DeltaTime * BotPawn->CustomTimeDilation;
 			TickTimed(Telegraph, PerceivedTime);
 			break;
+		default:
+			break;
 		}
+		BossSeconds[Telegraph.StrikeTimes.Num() > 0 && !Telegraph.bRecovering ? 0 : Telegraph.bRecovering ? 1 : Telegraph.bGuarding ? 2 : 3] += DeltaTime;
 
 		// Low on health with the boss not swinging: drink.
 		const UCombatComponent* Own = BotPawn->FindComponentByClass<UCombatComponent>();
+		MaxOwnPosture = FMath::Max(MaxOwnPosture, Own ? Own->GetPosture() : 0.f);
 		if (Profile.bHeals && Own && Own->GetHealth() < Own->GetData().MaxHealth * 0.4f && Own->GetHealChargesLeft() > 0
 			&& !Own->IsActionActive() && (Telegraph.StrikeTimes.Num() == 0 || Telegraph.bRecovering))
 		{
@@ -298,7 +319,8 @@ void APlayerBotController::PlayerTick(float DeltaTime)
 
 		// Its turn: the boss is recovering or open. One tap per interval; the game's own buffer
 		// and combo window turn the taps into a combo, and a tap next to an open boss into a deathblow.
-		const bool bBossOpen = BossCombat->IsPostureBroken() || Telegraph.bRecovering;
+		const bool bBossOpen = BossCombat->IsPostureBroken() || Telegraph.bRecovering || Profile.Style == EBotStyle::Masher
+			|| (Profile.bPresses && Telegraph.StrikeTimes.Num() == 0);
 		if (Profile.bAttacks && bBossOpen && !BossCombat->IsDead() && ToBoss.Size2D() < AttackDistance * Boss->GetActorScale3D().X
 			&& FMath::Fmod(Now, static_cast<double>(AttackTapInterval)) < AttackTapInterval * 0.3)
 		{
@@ -352,12 +374,17 @@ void APlayerBotController::TickTimed(const FBossTelegraph& Boss, double Now)
 		if (Profile.Style == EBotStyle::Roller)
 		{
 			PlannedAnswer = 'D';
-			Lead = 0.2f;
+			Lead = DodgeLead;
 		}
 		else if (Profile.bKnowsPerilous && Boss.Perilous == EPerilousType::Sweep)
 		{
-			PlannedAnswer = Random.FRand() < 0.5f ? 'J' : 'D';
-			Lead = PlannedAnswer == 'J' ? 0.3f : 0.2f;
+			PlannedAnswer = 'J';
+			Lead = 0.3f;
+		}
+		else if (Profile.bKnowsPerilous && Boss.Perilous == EPerilousType::Crush)
+		{
+			PlannedAnswer = 'D';
+			Lead = DodgeLead;
 		}
 		else if (Profile.bKnowsPerilous && Boss.Perilous == EPerilousType::Thrust && Strike == 0)
 		{
@@ -450,6 +477,10 @@ void APlayerBotController::WriteSummary()
 	FString Detail = FString::Printf(TEXT("profile=%s seconds=%.0f attempts=%d wins=%d deaths=%d heals=%d avoided=%d answers: deflect=%d block=%d jump=%d dodge=%d counter=%d\n"),
 		*Profile.Name.ToString(), GetWorld()->GetTimeSeconds(), NumDeaths + NumBossKills, NumBossKills, NumDeaths, NumHeals, NumAvoided,
 		AnswerCounts[0], AnswerCounts[1], AnswerCounts[2], AnswerCounts[3], AnswerCounts[4]);
+	const double BossTotal = FMath::Max(1.0, BossSeconds[0] + BossSeconds[1] + BossSeconds[2] + BossSeconds[3]);
+	Detail += FString::Printf(TEXT("own_blows: guard=%d body=%d deflected=%d boss_breaks: posture=%d health=%d guard_breaks=%d max_own_posture=%.0f boss_time: attack=%.0f recover=%.0f guard=%.0f move=%.0f\n"),
+		BlowsOnGuard, BlowsOnBody, BlowsDeflected, BreaksByPosture, BreaksByHealth, NumGuardBreaks, MaxOwnPosture,
+		100.0 * BossSeconds[0] / BossTotal, 100.0 * BossSeconds[1] / BossTotal, 100.0 * BossSeconds[2] / BossTotal, 100.0 * BossSeconds[3] / BossTotal);
 	Detail += TEXT("deaths_by_attack:");
 	for (const TPair<FName, int32>& Pair : DeathsByAttack)
 	{

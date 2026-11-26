@@ -438,76 +438,155 @@ eal.save_asset(player.get_path_name(), False)
 # =============================================================================================
 # BOSS: GreatSword
 # =============================================================================================
-def boss_series(name, parts, damage=20.0, windup_rate=1.0, **hit):
-    """A series the way the pack's author joins it (Combo_Sample montages): the clips one after
-    another, whole. windup_rate slows (<1) or speeds the first clip's wind-up, within x1.25."""
-    pieces, contacts, at = [], [], 0.0
-    for index, part in enumerate(parts):
-        # "Clip:-" carries no blow (a charge, a spin-up), "Clip:last" only its last one.
-        part, _, which = part.partition(':')
-        seq = clip(B + part)
-        length = seq.get_play_length()
-        local = [] if which == '-' else blows(seq, 'GreatSwordTip', after=0.05 if index else 0.1)
-        if which == 'last':
-            local = local[-1:]
-        if index == 0 and windup_rate != 1.0 and local:
-            first = local[0] - 0.15
-            pieces.append((seq, [(at, 0.0), (at + first / windup_rate, first), (at + first / windup_rate + length - first, length)]))
-            shift = first / windup_rate - first
+BOSS_SCALE = 1.2
+HURT_RADIUS = 56.0  # the hurtbox's 42 cm and the trace's 14
+
+
+def _segment_gap(p1, q1, p2, q2):
+    """Distance between two segments, and the height on the second at which they are closest."""
+    sub = lambda a, b: (a[0] - b[0], a[1] - b[1], a[2] - b[2])
+    dot = lambda a, b: a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+    d1, d2, r = sub(q1, p1), sub(q2, p2), sub(p1, p2)
+    a, e, f = dot(d1, d1), dot(d2, d2), dot(d2, r)
+    c, b = dot(d1, r), dot(d1, d2)
+    den = a * e - b * b
+    u = min(max((b * f - c * e) / den, 0.0), 1.0) if den > 1e-9 else 0.0
+    t = (b * u + f) / e if e > 1e-9 else 0.0
+    if t < 0.0:
+        t, u = 0.0, min(max(-c / a, 0.0), 1.0)
+    elif t > 1.0:
+        t, u = 1.0, min(max((b - c) / a, 0.0), 1.0)
+    c1 = (p1[0] + d1[0] * u, p1[1] + d1[1] * u, p1[2] + d1[2] * u)
+    c2 = (p2[0] + d2[0] * t, p2[1] + d2[1] * t, p2[2] + d2[2] * t)
+    return dot(sub(c1, c2), sub(c1, c2)) ** 0.5, c2[2]
+
+
+def blade_pass(seq, floor=3000.0, step=1.0 / 120.0):
+    """Clip times at which the boss's blade goes through an opponent standing ahead of it, one (from, to,
+    height) per swing: Scripts/Editor/MeasureReach.py. The damage window belongs here and not on the
+    fastest moment of the tip: a two-handed swing is at its fastest after it has gone past the body, and
+    a window put there touches nobody (Docs/DESIGN_GAP.md, cause 1). A blade carried or dragged through
+    the same place slower than `floor` cm/s is not a blow."""
+    n = int(seq.get_play_length() / step)
+    frames = []
+    for i in range(n + 1):
+        pose = ape.get_anim_pose_at_time(seq, i * step, OPT)
+        pts = []
+        for socket in ('GreatSwordBase', 'GreatSwordTip'):
+            bone, rel = SOCKETS[socket]
+            v = ape.get_bone_pose(pose, bone, WORLD).transform_location(rel.translation)
+            pts.append((v.x * BOSS_SCALE, v.y * BOSS_SCALE, v.z * BOSS_SCALE))
+        frames.append((pts[0], pts[1], ape.get_bone_pose(pose, 'root', WORLD).translation.y * BOSS_SCALE))
+    touched = {}
+    for start_distance in (160.0, 220.0, 300.0):
+        for i in range(1, n + 1):
+            base, tip, root_y = frames[i]
+            # The opponent stands where it stood; the bodies cannot overlap, so a boss that travels pushes it ahead.
+            ahead = max(start_distance, root_y + 132.0)
+            gap, height = _segment_gap(base, tip, (0.0, ahead, 0.0), (0.0, ahead, 192.0))
+            speed = sum((frames[i][1][k] - frames[i - 1][1][k]) ** 2 for k in range(3)) ** 0.5 / step
+            if gap < HURT_RADIUS and speed >= floor * 0.5:
+                best = touched.get(i)
+                touched[i] = (max(speed, best[0]) if best else speed, height)
+    swings = []
+    for i in sorted(touched):
+        t = i * step
+        if swings and t - swings[-1][1] < 0.05:
+            swings[-1][1] = t
+            swings[-1][2].append(touched[i])
         else:
-            pieces.append(straight(seq, at=at))
-            shift = 0.0
-        contacts += [at + t + shift for t in local]
-        at = pieces[-1][1][-1][0]
-    windows = [(unreal.ANS_SuperArmor, 0.0, contacts[-1] + ACTIVE, None),
-               (unreal.ANS_Tracking, 0.0, contacts[0] - BOSS_LOCK, 540.0),
-               (unreal.ANS_Tracking, contacts[0] - BOSS_LOCK, contacts[0] - ACTIVE / 2, 60.0),
-               (unreal.ANS_Tracking, contacts[-1] + ACTIVE / 2, END, 90.0)]
-    for i, c in enumerate(contacts):
-        windows.append((unreal.ANS_HitWindow, c - ACTIVE / 2, c + ACTIVE / 2, None))
-        if i + 1 < len(contacts):
-            windows.append((unreal.ANS_Tracking, c + ACTIVE / 2, contacts[i + 1] - ACTIVE / 2 - 0.05, 60.0))
-    montage = make_montage(name, pieces, windows, blend_in=0.15, blend_out=0.3)
-    add_warp_window(montage, contacts[0] - BOSS_LOCK)
-    heavy = hit.get('heavy', False) or damage >= 25
-    for c in contacts:
-        add_sound(montage, c - 0.15, sound(SND['swing_heavy'] if heavy else SND['swing_overhead']), 1.0)
-    eal.save_asset(montage.get_path_name(), False)
+            swings.append([t, t, [touched[i]]])
+    return [(a, b, sum(h for _, h in pts) / len(pts)) for a, b, pts in swings if max(v for v, _ in pts) >= floor]
+
+
+def boss_attack(name, clip_name, damage=0.0, windup_rate=1.0, **hit):
+    """One clip of the pack, whole: a blow and its return to the stance, or (damage 0) a lead-in with no
+    blow. The damage window is where the blade goes through the opponent. windup_rate slows (<1) the
+    wind-up, within x1.25. Returns the action and the seconds the retiming added before the blow."""
+    seq = clip(B + clip_name)
+    length = seq.get_play_length()
+    swings = blade_pass(seq) if damage > 0.0 else []
+    assert damage <= 0.0 or swings, '%s: the blade of %s never goes through the opponent' % (name, clip_name)
+    shift = 0.0
+    knots = [(0.0, 0.0), (length, length)]
+    if windup_rate != 1.0 and swings:
+        first = swings[0][0]
+        shift = first / windup_rate - first
+        knots = [(0.0, 0.0), (first / windup_rate, first), (first / windup_rate + length - first, length)]
+    contacts = []
+    for a, b, _ in swings:
+        # Open two frames before the blade reaches an opponent straight ahead (one standing off the line is
+        # reached sooner), closed a frame after it has gone through; four frames at the least.
+        opens = a + shift - 2.0 / 60.0
+        contacts.append((opens, max(b + shift + 1.0 / 60.0, opens + ACTIVE)))
+    if contacts:
+        first_open, last_close = contacts[0][0], contacts[-1][1]
+        windows = [(unreal.ANS_SuperArmor, 0.0, last_close, None),
+                   (unreal.ANS_Tracking, 0.0, first_open - BOSS_LOCK, 540.0),
+                   (unreal.ANS_Tracking, first_open - BOSS_LOCK, first_open, 60.0),
+                   (unreal.ANS_Tracking, last_close, END, 90.0)]
+        windows += [(unreal.ANS_HitWindow, a, b, None) for a, b in contacts]
+        montage = make_montage(name, [(seq, knots)], windows, blend_in=0.15, blend_out=0.3)
+        add_warp_window(montage, first_open - BOSS_LOCK)
+        heavy = hit.get('heavy', False) or damage >= 25
+        for a, b in contacts:
+            add_sound(montage, (a + b) / 2 - 0.15, sound(SND['swing_heavy'] if heavy else SND['swing_overhead']), 1.0)
+        eal.save_asset(montage.get_path_name(), False)
+        report.append('%s: %s, blade through the body at %s s (height %s cm), %.2f s' % (
+            name, clip_name, ', '.join('%.2f-%.2f' % (a + shift, b + shift) for a, b, _ in swings), ', '.join('%.0f' % h for _, _, h in swings), length + shift))
+    else:
+        # A lead-in: it tracks freely, is not flinched out of, and hands over to its release just before it ends.
+        windows = [(unreal.ANS_SuperArmor, 0.0, END, None), (unreal.ANS_Tracking, 0.0, END, 540.0)]
+        montage = make_montage(name, [(seq, knots)], windows, blend_in=0.15, blend_out=0.02)
+        report.append('%s: %s, lead-in, %.2f s' % (name, clip_name, length))
     action = make_action(name, montage, 'State.Attacking', damage, **hit)
-    report.append('%s: %s, blows at %s s, %.2f s' % (name, '+'.join(parts), ', '.join('%.3f' % c for c in contacts), at))
-    return action
+    # When the blade reaches an opponent straight ahead: the wind-up the player has to read (BossSeriesTests).
+    action.set_editor_property('impact_time', swings[0][0] + shift if swings else 0.0)
+    eal.save_asset(action.get_path_name(), False)
+    return action, shift
 
 
-SERIES = globals().get('SERIES', {
-    # name: (pack pieces, damage, wind-up rate, hit settings)
-    'BossHeavy': (['Attack01'], 30.0, 1.0, {}),
-    'BossOverhead': (['Attack03'], 32.0, 1.0, {'heavy': True}),
-    'BossCombo1': (['Combo_Attack01', 'Combo_Attack02', 'Combo_Attack03'], 22.0, 1.0, {}),
-    'BossCombo3': (['Combo_Attack04', 'Combo_Attack06'], 22.0, 1.0, {}),
-    'BossCombo4': (['Combo_Attack04', 'Combo_Attack05'], 24.0, 1.0, {}),
-    # Perilous sweep: the pack's charge (start, hold) and its low horizontal swing, 0.5 m off the ground.
-    'BossSweep': (['FocusEnergy_R_Start:-', 'FocusEnergy_R_Loop:-', 'FocusEnergy_R_Attack01'], 35.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': unreal.PerilousType.SWEEP}),
-    # Perilous thrust: the lunge whose point travels along the blade (Attack11, blow at 1.07 s).
-    'BossThrust': (['Attack11:last'], 35.0, 1.0, {'heavy': True, 'can_guard': False, 'perilous_type': unreal.PerilousType.THRUST}),
-    # The dash and slash that covers ground: the answer to a player who heals or backs away.
-    'BossCloser': (['SPAttack1'], 22.0, 0.8, {}),
-    # Phase 2: new strings of the same pieces, and one new attack.
-    'BossCombo5': (['Combo_Attack04', 'Combo_Attack05_1', 'Combo_Attack03_1'], 22.0, 1.0, {}),
-    'BossCombo6': (['Combo_Attack04', 'Combo_Attack06_1', 'Combo_Attack03_2', 'Combo_Attack08'], 22.0, 1.0, {}),
-    # The spin-up is the telegraph (the author's Whirlwind_1: start, two turns, power finish); one blow, at the finish.
-    'BossWhirlwind': (['Whirlwind_Start:-', 'Whirlwind_Loop:-', 'Whirlwind_Loop:-', 'Whirlwind_PowerEnd1'], 25.0, 1.0, {'heavy': True}),
+PERILOUS = unreal.PerilousType
+ATTACKS = globals().get('ATTACKS', {
+    # name: (clip, damage, wind-up rate, hit settings). Heights and times are measured, see the report.
+    'BossSlash': ('Attack01', 26.0, 1.0, {}),                    # diagonal, chest
+    'BossLow': ('Attack02', 22.0, 1.0, {}),                      # flat, the second of the pack's first chain
+    'BossOverhead': ('Attack03', 32.0, 1.0, {'heavy': True}),    # straight down
+    'BossHigh': ('Attack04', 24.0, 1.0, {}),                     # flat at head height
+    'BossDelayed': ('Attack05', 28.0, 1.0, {'heavy': True}),     # the same diagonal as BossQuick, held half a second longer
+    'BossQuick': ('Attack06', 22.0, 1.0, {}),
+    'BossRise': ('Attack08', 24.0, 1.0, {}),                     # out of the overhead
+    # Perilous thrust: the point travels along the blade. Stepping into it is the counter; a deflect still works.
+    'BossThrust': ('Attack11', 35.0, 1.0, {'heavy': True, 'can_guard': False, 'perilous_type': PERILOUS.THRUST}),
+    # Perilous sweep: the dash and the flat cut at knee height, the lowest swing in the pack. Jumped.
+    'BossSweep': ('SPAttack1', 35.0, 0.8, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.SWEEP}),
+    # The pack's second cut out of the dash, at the waist: an ordinary blow.
+    'BossFollow': ('SPAttack1_1', 26.0, 1.0, {}),
+    # The charge and its two releases: let go at once it is a flat cut at head height, held it is the
+    # perilous blow from above that no guard takes. Stepped out of.
+    'BossRelease': ('FocusEnergy_R_Attack01', 28.0, 1.0, {'heavy': True}),
+    'BossCrush': ('FocusEnergy_R_Attack02', 38.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.CRUSH}),
 })
-boss_actions = {name: boss_series(name, parts, damage, rate, **hit) for name, (parts, damage, rate, hit) in SERIES.items()}
-PHASE2_RATE = 1.10
-phase2 = {}
-for name in ('BossHeavy', 'BossOverhead', 'BossCombo1', 'BossCombo3', 'BossCombo4', 'BossSweep', 'BossThrust', 'BossCloser'):
-    source = boss_actions[name]
-    hit = source.get_editor_property('hit')
-    # Heavy and perilous blows keep a wind-up of 700 ms at least (the task, section 3): they speed up less.
-    heavy = hit.get_editor_property('heavy') or hit.get_editor_property('perilous_type') != unreal.PerilousType.NONE
-    phase2[name] = make_action(name + 'P2', source.get_editor_property('montage'), 'State.Attacking', hit.get_editor_property('damage'), 1.05 if heavy else PHASE2_RATE,
-                               heavy=hit.get_editor_property('heavy'), can_guard=hit.get_editor_property('can_guard'),
-                               can_deflect=hit.get_editor_property('can_deflect'), perilous_type=hit.get_editor_property('perilous_type'))
+LEAD_INS = globals().get('LEAD_INS', {'BossCharge': 'FocusEnergy_R_Start', 'BossChargeHold': 'FocusEnergy_R_Loop'})
+# Where the pack's author leaves each clip for the next: the length of his own cut of it (Combo_*, SP_Combo_*).
+CUTS = {'BossSlash': 'Combo_Attack01', 'BossLow': 'Combo_Attack02', 'BossOverhead': 'Combo_Attack03_2', 'BossHigh': 'Combo_Attack04',
+        'BossDelayed': 'Combo_Attack05_1', 'BossQuick': 'Combo_Attack06_1', 'BossSweep': 'SP_Combo_1'}
+
+A, SHIFT = {}, {}
+for name, (clip_name, damage, rate, hit) in ATTACKS.items():
+    A[name], SHIFT[name] = boss_attack(name, clip_name, damage, rate, **hit)
+LEADS = {}
+for name, clip_name in LEAD_INS.items():
+    LEADS[name], _ = boss_attack(name, clip_name)
+ALL = dict(A)
+ALL.update(LEADS)
+
+
+def cut_time(name):
+    """Seconds into the attack at which the next one may take over."""
+    if name in LEADS:
+        return clip(B + LEAD_INS[name]).get_play_length() - 0.05
+    return clip(B + CUTS[name]).get_play_length() + SHIFT[name]
 
 
 def rule(action, lo, hi, weight=1.0, phase=0, opening=False, closer=False, breaker=False, delayed=False, angle=60.0):
@@ -518,27 +597,41 @@ def rule(action, lo, hi, weight=1.0, phase=0, opening=False, closer=False, break
     return r
 
 
-A = boss_actions
+def link(a, b, weight=1.0, phase=0, certain=False, chase=False, press=False):
+    l = unreal.BossLink()
+    for key, value in (('from_', ALL[a]), ('to', ALL[b]), ('at', cut_time(a)), ('weight', weight), ('phase', phase),
+                       ('certain', certain), ('chase', chase), ('press', press)):
+        l.set_editor_property(key, value)
+    report.append('link %s -> %s at %.2f s' % (a, b, cut_time(a)))
+    return l
+
+
+# How a series may begin.
 RULES = [
-    rule(A['BossHeavy'], 0, 420, 1.0, 1, opening=True),
-    rule(A['BossOverhead'], 0, 380, 1.0, 1, opening=True, breaker=True, delayed=True),
-    rule(A['BossCombo1'], 0, 380, 1.4, 1),
-    rule(A['BossCombo3'], 0, 380, 1.0, 1),
-    rule(A['BossCombo4'], 0, 380, 1.0, 1, delayed=True),
-    rule(A['BossSweep'], 0, 420, 0.8, 1, breaker=True),
-    rule(A['BossThrust'], 0, 600, 1.0, 1),
-    rule(A['BossCloser'], 300, 1000, 0.6, 1, closer=True),
-    rule(phase2['BossHeavy'], 0, 420, 0.6, 2),
-    rule(phase2['BossOverhead'], 0, 380, 0.6, 2, breaker=True, delayed=True),
-    rule(phase2['BossCombo1'], 0, 380, 1.0, 2),
-    rule(phase2['BossCombo3'], 0, 380, 0.8, 2),
-    rule(phase2['BossCombo4'], 0, 380, 0.8, 2, delayed=True),
-    rule(phase2['BossSweep'], 0, 420, 0.8, 2, breaker=True),
-    rule(phase2['BossThrust'], 0, 600, 1.0, 2),
-    rule(phase2['BossCloser'], 300, 1000, 0.6, 2, closer=True),
-    rule(A['BossCombo5'], 0, 380, 1.2, 2),
-    rule(A['BossCombo6'], 0, 380, 1.2, 2),
-    rule(A['BossWhirlwind'], 0, 400, 1.0, 2, breaker=True),
+    rule(A['BossSlash'], 0, 420, 1.0, opening=True),
+    rule(A['BossOverhead'], 0, 380, 0.8, opening=True, breaker=True, delayed=True),
+    rule(A['BossHigh'], 0, 380, 1.0),
+    rule(A['BossThrust'], 0, 600, 0.8, breaker=True),
+    rule(LEADS['BossCharge'], 0, 450, 0.9, breaker=True, delayed=True),
+    # From any distance: up close the dash has nowhere to go and the cut comes at once (the bodies do not overlap).
+    rule(A['BossSweep'], 0, 1000, 0.9, closer=True),
+]
+# How it may go on: the author's own joins (Scripts/Editor/MeasureReach.py's companion measure of the
+# seams: 0 to 6 cm between the end of one cut and the first frame of the next).
+LINKS = [
+    link('BossSlash', 'BossLow'),
+    link('BossLow', 'BossOverhead'),
+    link('BossLow', 'BossThrust', 0.4, press=True),
+    link('BossOverhead', 'BossRise', 0.5),
+    link('BossHigh', 'BossQuick'),
+    link('BossHigh', 'BossDelayed', 0.8, press=True),
+    link('BossQuick', 'BossOverhead', 0.6),
+    link('BossDelayed', 'BossOverhead', 0.5),
+    link('BossCharge', 'BossRelease', 1.0, certain=True),
+    link('BossCharge', 'BossChargeHold', 0.8, certain=True),
+    link('BossChargeHold', 'BossCrush', 1.0, certain=True),
+    link('BossChargeHold', 'BossRelease', 0.4, certain=True),
+    link('BossSweep', 'BossFollow', 1.0, phase=2, chase=True),
 ]
 
 # Boss reactions, from its own pack.
@@ -591,7 +684,7 @@ for key, value in (
         ('weapon_mesh', eal.load_asset('/Game/GreatSword/GreatSword/Weapon/GreatSword_01')), ('weapon_socket', 'GreatSwordGrip'), ('weapon_scale', 0.83),
         ('weapon_base_socket', 'GreatSwordBase'), ('weapon_mid_socket', 'GreatSwordMid'), ('weapon_tip_socket', 'GreatSwordTip'), ('weapon_trace_radius', 14.0),
         ('anim_set', boss_set),
-        ('attack_set', list(boss_actions.values()) + list(phase2.values())), ('attack_rules', RULES),
+        ('attack_set', list(A.values())), ('lead_ins', list(LEADS.values())), ('attack_rules', RULES), ('links', LINKS),
         ('guard_hit_montage', boss_guard_hit), ('deflect_montage', boss_deflect), ('posture_break_montage', boss_break),
         ('death_montage', boss_death), ('life_lost_montage', boss_life_lost),
         # A blow that lands shows the pack's hit clip but locks nothing: the boss is not stun-locked by a
@@ -602,6 +695,16 @@ for key, value in (
         ('max_health', 900.0)):
     boss.set_editor_property(key, value)
 eal.save_asset(boss.get_path_name(), False)
+
+# The fixed series these single attacks replace (DECISIONS, D59).
+for old in ('BossHeavy', 'BossCombo1', 'BossCombo3', 'BossCombo4', 'BossCloser', 'BossCombo5', 'BossCombo6', 'BossWhirlwind'):
+    for variant in (old, old + 'P2'):
+        for prefix in ('DA_', 'AM_'):
+            if eal.does_asset_exist('%s/%s%s' % (OUT, prefix, variant)):
+                eal.delete_asset('%s/%s%s' % (OUT, prefix, variant))
+for stale in ('BossOverheadP2', 'BossSweepP2', 'BossThrustP2'):
+    if eal.does_asset_exist('%s/DA_%s' % (OUT, stale)):
+        eal.delete_asset('%s/DA_%s' % (OUT, stale))
 
 # ----- Footsteps: on every locomotion clip of both packs, where a foot comes down and stops.
 def plants(seq):

@@ -261,7 +261,8 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	// Nothing defends in the air: a jump answers sweeps, not blades (DECISIONS, D16).
 	const bool bCanDefend = !bWasPostureBroken && !IsAirborne() && SincePress >= 0.0 && IsAttackInGuardArc(Attack.Instigator.Get());
 
-	if (StateTags.HasTagExact(DuelTags::State_Invulnerable))
+	// A sweep passes under a fighter who is off the ground: the jump is its answer (CombatDesign 2.6).
+	if (StateTags.HasTagExact(DuelTags::State_Invulnerable) || (Attack.PerilousType == EPerilousType::Sweep && IsAirborne()))
 	{
 		Result.Outcome = EHitOutcome::Avoided;
 	}
@@ -289,7 +290,8 @@ FHitResolution UCombatComponent::ResolveIncomingHit(const FAttackData& Attack)
 	// and it does not deflect in the middle of its own swing.
 	const bool bBlockedInStreak = D.bBlockedBlowsCountForAutoDeflect && Result.Outcome == EHitOutcome::Guard;
 	const bool bMayAutoDeflect = !D.bBlockedBlowsCountForAutoDeflect || !StateTags.HasTagExact(DuelTags::State_SuperArmor);
-	if ((Result.Outcome == EHitOutcome::Hit || bBlockedInStreak) && bMayAutoDeflect && !bWasPostureBroken && D.AutoDeflectAfterHits > 0 && HitsTakenInARow >= D.AutoDeflectAfterHits)
+	const int32 AutoDeflectAfter = AutoDeflectOverride >= 0 ? AutoDeflectOverride : D.AutoDeflectAfterHits;
+	if ((Result.Outcome == EHitOutcome::Hit || bBlockedInStreak) && bMayAutoDeflect && !bWasPostureBroken && AutoDeflectAfter > 0 && HitsTakenInARow >= AutoDeflectAfter)
 	{
 		Result.Outcome = EHitOutcome::PerfectDeflect;
 		Result.bAutoDeflected = true;

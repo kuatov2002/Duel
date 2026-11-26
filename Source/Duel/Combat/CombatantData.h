@@ -60,6 +60,46 @@ struct FBossAttackRule
 };
 
 /**
+ * One way a series may go on (DECISIONS, D59). The boss's attacks are single clips of its pack; where
+ * the pack's author cut a clip to join the next one, the AI may start that next one, or let the
+ * clip run out into its recovery. What it picks is the series the player has to read.
+ */
+USTRUCT(BlueprintType)
+struct FBossLink
+{
+	GENERATED_BODY()
+
+	UPROPERTY(EditAnywhere, Category = "Link")
+	TObjectPtr<UActionData> From;
+
+	UPROPERTY(EditAnywhere, Category = "Link")
+	TObjectPtr<UActionData> To;
+
+	/** Seconds into From at which To takes over: the author's cut. */
+	UPROPERTY(EditAnywhere, Category = "Link", meta = (ClampMin = 0, Units = "s"))
+	float At = 0.f;
+
+	UPROPERTY(EditAnywhere, Category = "Link", meta = (ClampMin = 0))
+	float Weight = 1.f;
+
+	/** 0: both phases; 1 or 2: that phase only. */
+	UPROPERTY(EditAnywhere, Category = "Link", meta = (ClampMin = 0, ClampMax = 2))
+	int32 Phase = 0;
+
+	/** Always taken: From is a lead-in that means nothing without what follows (a charge and its release). */
+	UPROPERTY(EditAnywhere, Category = "Link")
+	bool bCertain = false;
+
+	/** Covers ground: the way on when the opponent has stepped out of reach. */
+	UPROPERTY(EditAnywhere, Category = "Link")
+	bool bChase = false;
+
+	/** Goes through a raised guard or wears it down: the way on against an opponent who only blocks. */
+	UPROPERTY(EditAnywhere, Category = "Link")
+	bool bPress = false;
+};
+
+/**
  * Per-character combat numbers. Class defaults are the player's starting values from
  * Docs/CombatDesign.md, so a component with no asset assigned still behaves by the document.
  */
@@ -116,6 +156,14 @@ public:
 	/** How an AI picks from its attacks. Empty: any of AttackSet, never the same twice. */
 	UPROPERTY(EditAnywhere, Category = "Actions")
 	TArray<FBossAttackRule> AttackRules;
+
+	/** Clips with no blow of their own that lead into one: a charge, a hold. Attacks to the AI, not to the series rule. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TArray<TObjectPtr<UActionData>> LeadIns;
+
+	/** How the AI's attacks join into series. */
+	UPROPERTY(EditAnywhere, Category = "Actions")
+	TArray<FBossLink> Links;
 
 	/**
 	 * The answer to a perilous thrust (CombatDesign 2.6): a dodge into it turns into this action,

@@ -18,6 +18,17 @@ namespace
 	constexpr float ReactionBudget = 0.25f;
 	// Upper bound the design allows from the end of a deflect's or guard's hitstop to the next deflect.
 	constexpr float DeflectToDeflect = 0.1f;
+
+	/** When the blade reaches an opponent straight ahead: measured from the clip, or the damage window's opening. */
+	float Arrival(const UActionData* Attack, const TArray<FVector2f>& Windows)
+	{
+		return Attack->ImpactTime > 0.f ? Attack->ImpactTime / Attack->PlayRate : Windows[0].X;
+	}
+
+	float MinWindup(const UActionData* Attack)
+	{
+		return Attack->Hit.bHeavy || Attack->Hit.PerilousType != EPerilousType::None ? 0.7f : 0.4f;
+	}
 }
 
 /**
@@ -73,13 +84,16 @@ bool FBossSeriesRuleTest::RunTest(const FString& Parameters)
 				Attack->GetHitWindows(Windows);
 			}
 			TestTrue(FString::Printf(TEXT("%s of %s has a damage window"), *GetNameSafe(Attack), *Data->GetName()), Windows.Num() > 0);
-			if (Windows.Num() > 0 && Data->AttackRules.Num() > 0)
+			const bool bOpens = Data->AttackRules.ContainsByPredicate([Attack](const FBossAttackRule& Rule) { return Rule.Action == Attack; });
+			if (Windows.Num() > 0 && bOpens)
 			{
 				// The task, section 3: a wind-up of at least 400 ms, 700 ms for heavy and perilous blows.
-				const bool bHeavy = Attack->Hit.bHeavy || Attack->Hit.PerilousType != EPerilousType::None;
-				const float MinWindup = bHeavy ? 0.7f : 0.4f;
-				TestTrue(FString::Printf(TEXT("%s of %s: wind-up %.0f ms, at least %.0f"), *Attack->GetName(), *Data->GetName(), Windows[0].X * 1000.f, MinWindup * 1000.f),
-					Windows[0].X >= MinWindup);
+				// For an attack that begins a series; one that follows another answers to the links below.
+				TestTrue(FString::Printf(TEXT("%s of %s: wind-up %.0f ms, at least %.0f"), *Attack->GetName(), *Data->GetName(), Arrival(Attack, Windows) * 1000.f, MinWindup(Attack) * 1000.f),
+					Arrival(Attack, Windows) >= MinWindup(Attack));
+			}
+			if (Windows.Num() > 0 && Data->AttackRules.Num() > 0)
+			{
 				// And every blow has an answer: a perilous sweep is jumped or dodged, a thrust countered or deflected, the rest blocked or deflected.
 				TestTrue(FString::Printf(TEXT("%s of %s has an answer"), *Attack->GetName(), *Data->GetName()),
 					Attack->Hit.PerilousType != EPerilousType::None || Attack->Hit.bCanGuard || Attack->Hit.bCanDeflect);
@@ -91,6 +105,44 @@ bool FBossSeriesRuleTest::RunTest(const FString& Parameters)
 				++NumSeries;
 				TestTrue(FString::Printf(TEXT("%s of %s, blow %d to %d: %.0f ms between contacts, %.0f ms needed"),
 					*Attack->GetName(), *Data->GetName(), Index, Index + 1, Interval * 1000.f, Needed * 1000.f), Interval >= Needed);
+			}
+		}
+	}
+	// A series made of linked attacks (DECISIONS, D59): the same two rules across every link.
+	for (const FAssetData& Asset : Assets)
+	{
+		const UCombatantData* Data = Cast<UCombatantData>(Asset.GetAsset());
+		for (const FBossLink& Link : Data ? Data->Links : TArray<FBossLink>())
+		{
+			if (!TestNotNull(TEXT("a link's attacks"), Link.From.Get()) || !TestNotNull(TEXT("a link's attacks"), Link.To.Get()))
+			{
+				continue;
+			}
+			TArray<FVector2f> Before;
+			TArray<FVector2f> After;
+			Link.From->GetHitWindows(Before);
+			Link.To->GetHitWindows(After);
+			const FString Name = FString::Printf(TEXT("%s -> %s of %s"), *Link.From->GetName(), *Link.To->GetName(), *Data->GetName());
+			if (After.Num() == 0)
+			{
+				// Into a lead-in (a hold): nothing lands, nothing to answer yet.
+				continue;
+			}
+			++NumSeries;
+			if (Before.Num() == 0)
+			{
+				// Out of a lead-in: the lead-in is the wind-up.
+				const float Windup = Link.At + Arrival(Link.To, After);
+				TestTrue(FString::Printf(TEXT("%s: wind-up %.0f ms, at least %.0f"), *Name, Windup * 1000.f, MinWindup(Link.To) * 1000.f), Windup >= MinWindup(Link.To));
+				continue;
+			}
+			const float Interval = Link.At - Before.Last().Y + After[0].X;
+			TestTrue(FString::Printf(TEXT("%s: %.0f ms between contacts, %.0f ms needed"), *Name, Interval * 1000.f, Needed * 1000.f), Interval >= Needed);
+			if (Link.To->Hit.PerilousType != EPerilousType::None)
+			{
+				// The signal of a perilous blow comes as it starts: from there the player is owed the full wind-up.
+				TestTrue(FString::Printf(TEXT("%s: perilous wind-up %.0f ms, at least %.0f"), *Name, Arrival(Link.To, After) * 1000.f, MinWindup(Link.To) * 1000.f),
+					Arrival(Link.To, After) >= MinWindup(Link.To));
 			}
 		}
 	}

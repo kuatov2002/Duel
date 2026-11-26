@@ -6,6 +6,7 @@
 #include "NiagaraComponent.h"
 #include "NiagaraFunctionLibrary.h"
 #include "Combat/CombatantData.h"
+#include "Combat/DuelGameplayTags.h"
 #include "Combat/WeaponTraceComponent.h"
 #include "Duel.h"
 #include "Game/DuelGameMode.h"
@@ -324,7 +325,10 @@ bool ADuelPlayerCharacter::TryCounter()
 {
 	const UActionData* Counter = Combat->GetData().CounterAction;
 	const ADuelBossCharacter* Boss = Cast<ADuelBossCharacter>(GetAttackTarget());
-	if (!Counter || !Boss || Combat->IsActionActive() || Combat->IsAirborne() || Combat->IsPostureBroken() || !Boss->IsThrustIncoming())
+	Combat->RefreshWindows();
+	// Wherever a step could start, the counter can: out of the stance, and out of an action that a dodge may cut short.
+	const bool bFree = !Combat->IsActionActive() || Combat->StateTags.HasTagExact(DuelTags::Window_Cancel_Dodge);
+	if (!Counter || !Boss || !bFree || Combat->IsAirborne() || Combat->IsPostureBroken() || !Boss->IsThrustIncoming())
 	{
 		return false;
 	}
