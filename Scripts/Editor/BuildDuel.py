@@ -431,7 +431,9 @@ for key, value in (
         ('deathblow_action', deathblow), ('counter_action', counter), ('knockdown_damage', 30.0),
         ('posture_break_duration', player_break.get_play_length()),
         # TUNING_LOG, T9: a guard held through everything must break (Turtle lived 10 minutes on 12 per blow).
-        ('posture_on_guard', 18.0), ('posture_on_guard_heavy', 32.0), ('guard_regen_multiplier', 1.0)):
+        ('posture_on_guard', 18.0), ('posture_on_guard_heavy', 32.0), ('guard_regen_multiplier', 1.0),
+        # DECISIONS, D63: a swing is not a rest. Posture comes back only to a fighter who is not attacking.
+        ('regen_while_attacking', False)):
     player.set_editor_property(key, value)
 eal.save_asset(player.get_path_name(), False)
 
@@ -557,15 +559,15 @@ ATTACKS = globals().get('ATTACKS', {
     'BossQuick': ('Attack06', 22.0, 1.0, {}),
     'BossRise': ('Attack08', 24.0, 1.0, {}),                     # out of the overhead
     # Perilous thrust: the point travels along the blade. Stepping into it is the counter; a deflect still works.
-    'BossThrust': ('Attack11', 35.0, 1.0, {'heavy': True, 'can_guard': False, 'perilous_type': PERILOUS.THRUST}),
+    'BossThrust': ('Attack11', 45.0, 1.0, {'heavy': True, 'can_guard': False, 'perilous_type': PERILOUS.THRUST}),
     # Perilous sweep: the dash and the flat cut at knee height, the lowest swing in the pack. Jumped.
-    'BossSweep': ('SPAttack1', 35.0, 0.8, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.SWEEP}),
+    'BossSweep': ('SPAttack1', 45.0, 0.8, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.SWEEP}),
     # The pack's second cut out of the dash, at the waist: an ordinary blow.
     'BossFollow': ('SPAttack1_1', 26.0, 1.0, {}),
     # The charge and its two releases: let go at once it is a flat cut at head height, held it is the
     # perilous blow from above that no guard takes. Stepped out of.
     'BossRelease': ('FocusEnergy_R_Attack01', 28.0, 1.0, {'heavy': True}),
-    'BossCrush': ('FocusEnergy_R_Attack02', 38.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.CRUSH}),
+    'BossCrush': ('FocusEnergy_R_Attack02', 50.0, 1.0, {'heavy': True, 'can_guard': False, 'can_deflect': False, 'perilous_type': PERILOUS.CRUSH}),
 })
 LEAD_INS = globals().get('LEAD_INS', {'BossCharge': 'FocusEnergy_R_Start', 'BossChargeHold': 'FocusEnergy_R_Loop'})
 # Where the pack's author leaves each clip for the next: the length of his own cut of it (Combo_*, SP_Combo_*).
@@ -697,7 +699,11 @@ for key, value in (
         ('flinch_action', None), ('hit_react_montage', boss_hit_react), ('knockdown_action', None), ('repelled_action', boss_repelled),
         ('posture_break_duration', boss_break.get_play_length() + 0.3),
         # TUNING_LOG, T9: 600 made a fight 2.5 minutes for the Perfect bot; the target is 3-5.
-        ('max_health', 900.0)):
+        ('max_health', 900.0),
+        # DECISIONS, D63: posture as the rope both pull. Left alone for half a second the boss's bar runs down fast
+        # (20 a second, times the health curve: 1.0 whole, 0.3 from half health down); a blade on its guard
+        # every 0.4 s holds it. A blow the boss turns away costs the attacker 15.
+        ('posture_regen_delay', 0.6), ('posture_regen_per_second', 16.0), ('attacker_posture_on_perfect_deflect', 15.0)):
     boss.set_editor_property(key, value)
 eal.save_asset(boss.get_path_name(), False)
 
